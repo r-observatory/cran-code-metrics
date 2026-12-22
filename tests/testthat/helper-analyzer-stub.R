@@ -29,13 +29,24 @@
 #'   edge and a DESCRIPTION record carrying RoxygenNote.
 #' @param content_by_version When TRUE, the dataset's content_fp names the
 #'   version read, so each version links to a content of its own.
+#' @param patterns When TRUE, each summary counts the exportPattern() lines of
+#'   the package's NAMESPACE, as every build from 0.5.0 on does.
+#' @param undecided When TRUE, the export counts of each summary and the
+#'   exported flag of the function record are null, as 0.5.3 writes them for a
+#'   package with a pattern it cannot read.
 .stub_analyzer_bin <- function(dir, version, reads = character(0L),
                               input_kind = NULL, stats = FALSE, detail = FALSE,
-                              content_by_version = FALSE) {
+                              content_by_version = FALSE, patterns = FALSE,
+                              undecided = FALSE) {
   stub <- file.path(dir, "stub-analyzer.sh")
   content <- if (isTRUE(content_by_version)) "cf-$v" else "cf"
   kind <- if (is.null(input_kind)) "" else
     sprintf(',\\"input_kind\\":\\"%s\\"', input_kind)
+  if (isTRUE(patterns)) kind <- paste0(kind, ',\\"export_patterns\\":$np')
+  if (isTRUE(undecided)) {
+    kind <- paste0(kind, sprintf(',\\"%s\\":null', c("n_exports", "n_internal", "n_fns_r_exported",
+                                                   "n_fns_r_not_exported")), collapse = "")
+  }
   stats_line <- if (isTRUE(stats)) {
     sprintf(paste0("  if [ -n \"${RPKG_ANALYZER_STATS:-}\" ]; then ",
                    "echo '{\"build\":\"%s\",\"ms\":1}' >> \"$RPKG_ANALYZER_STATS\"; fi"),
@@ -43,7 +54,8 @@
   }
   detail_lines <- if (isTRUE(detail)) {
     c(paste0('  echo "{\\"rec\\":\\"function\\",\\"lang\\":\\"R\\",\\"name\\":\\"f\\",',
-             '\\"exported\\":true,\\"file\\":\\"R/code.R\\",\\"line\\":1,\\"loc\\":1,',
+             '\\"exported\\":', if (isTRUE(undecided)) "null" else "true",
+             ',\\"file\\":\\"R/code.R\\",\\"line\\":1,\\"loc\\":1,',
              '\\"n_params\\":0,\\"cyclocomp\\":1}"'),
       '  echo "{\\"rec\\":\\"call_edge\\",\\"graph\\":\\"R\\",\\"from\\":\\"f\\",\\"to\\":\\"g\\"}"',
       '  echo "{\\"rec\\":\\"dcf\\",\\"RoxygenNote\\":\\"7.3.2\\"}"')
@@ -52,6 +64,7 @@
     c(
       'dir=$(echo "$1" | tr -d "\'")',
       'v=$(sed -n "s/^Version: *//p" "$dir/DESCRIPTION" | head -1)',
+      if (isTRUE(patterns)) 'np=$(cat "$dir/NAMESPACE" 2>/dev/null | grep -c "^exportPattern(")',
       sprintf('case "$v" in %s)', paste(reads, collapse = "|")),
       sprintf('  echo "{\\"rec\\":\\"summary\\",\\"loc_r\\":1,\\"n_fns_r\\":1%s}"', kind),
       paste0('  echo "{\\"rec\\":\\"dataset\\",\\"name\\":\\"d\\",',

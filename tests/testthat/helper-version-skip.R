@@ -38,3 +38,22 @@
     df
   })
 }
+
+# A copy of out_dir, for the full walk a skip run is compared with.
+.vs_copy <- function(out_dir, frame = parent.frame()) {
+  dest <- withr::local_tempdir(.local_envir = frame)
+  file.copy(list.files(out_dir, full.names = TRUE, all.files = TRUE, no.. = TRUE),
+            dest, recursive = TRUE)
+  dest
+}
+
+.vs_exec <- function(out_dir, sql) {
+  con <- DBI::dbConnect(RSQLite::SQLite(), file.path(out_dir, DB_FILENAME))
+  on.exit(DBI::dbDisconnect(con))
+  for (s in sql) DBI::dbExecute(con, s)
+  invisible(NULL)
+}
+
+.vs_versions_read <- function(out_dir) {
+  as.integer(jsonlite::fromJSON(file.path(out_dir, "run-status.json"))$worker_phases$versions_read)
+}

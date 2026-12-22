@@ -27,13 +27,13 @@
                   "b <- function() .Defunct(\"b\")")),
   "2.0"  = list("2026-04-01T00:00:00Z", "z <- function() 2"))
 
-# Commit and tag one release of `pkg` in `dir`.
-.vst_release <- function(dir, pkg, ver) {
+# Commit and tag one release of `pkg` in `dir`, with `namespace` as its NAMESPACE.
+.vst_release <- function(dir, pkg, ver, namespace = "export(a)") {
   rel <- .VST_RELEASES[[ver]]
   writeLines(c(paste("Package:", pkg), paste("Version:", ver), "Title: T",
                "Description: T.", "Author: T", "Maintainer: T <t@t.test>",
                "License: MIT"), file.path(dir, "DESCRIPTION"))
-  writeLines("export(a)", file.path(dir, "NAMESPACE"))
+  writeLines(namespace, file.path(dir, "NAMESPACE"))
   dir.create(file.path(dir, "R"), showWarnings = FALSE)
   writeLines(rel[[2L]], file.path(dir, "R", "code.R"))
   .vst_git(dir, "add", "-A", date = rel[[1L]])

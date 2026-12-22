@@ -17,12 +17,17 @@ test_that("the pinned build is in ANALYZER_SAME_OUTPUT, so a pin change says wha
   expect_true(sub("^v", "", .analyzer_pins("update.yml")) %in% ANALYZER_SAME_OUTPUT)
 })
 
-test_that("0.5.0, 0.5.1 and 0.5.2 count as one build and 0.4.0 stands alone, so this pin rescans once", {
-  expect_identical(ANALYZER_SAME_OUTPUT, c("0.5.0", "0.5.1", "0.5.2"))
+test_that("0.5.0 to 0.5.3 count as one build and 0.4.0 stands alone, so this pin rescans once", {
+  expect_identical(ANALYZER_SAME_OUTPUT, c("0.5.0", "0.5.1", "0.5.2", "0.5.3"))
   for (build in ANALYZER_SAME_OUTPUT) {
     expect_identical(.analyzer_output_class(build), ANALYZER_SAME_OUTPUT, info = build)
   }
   expect_identical(.analyzer_output_class("0.4.0"), "0.4.0")
+})
+
+test_that("of the listed builds 0.5.3 alone matches export patterns, so it reads the others' pattern rows again", {
+  expect_identical(ANALYZER_REREAD,
+                   list(builds = setdiff(ANALYZER_SAME_OUTPUT, "0.5.3"), column = "export_patterns"))
 })
 
 test_that("the installed analyzer reports the pinned build, as the class names it", {
@@ -145,7 +150,7 @@ test_that("under the 0.5.2 pin every package of a 0.4.0 database is re-read, and
 
   # Every package is back in the queue.
   expect_true("dataset scans invalidated by analyzer change: 3" %in% first$messages)
-  expect_true(paste("analyzer 0.5.2, output class 0.5.0 0.5.1 0.5.2;",
+  expect_true(paste("analyzer 0.5.2, output class 0.5.0 0.5.1 0.5.2 0.5.3;",
                     "latest rows on class: 0 of 3") %in% first$messages)
   expect_identical(first$n_shard, 2L)
   expect_identical(first$n_remaining, 1L)
@@ -196,7 +201,7 @@ test_that("under the 0.5.2 pin every package of a 0.4.0 database is re-read, and
   done <- .pin_run(io, out, shard_size = 2L)
   expect_identical(done$n_shard, 0L)
   expect_equal(done$permanent_failures, 1L)
-  expect_true(paste("analyzer 0.5.2, output class 0.5.0 0.5.1 0.5.2;",
+  expect_true(paste("analyzer 0.5.2, output class 0.5.0 0.5.1 0.5.2 0.5.3;",
                     "latest rows on class: 2 of 3") %in% done$messages)
   expect_identical(.pin_kept(.package_rows(out, "pkgB"), before$pkgB),
                    .pin_kept(before$pkgB, before$pkgB))
@@ -205,25 +210,25 @@ test_that("under the 0.5.2 pin every package of a 0.4.0 database is re-read, and
   expect_identical(status$parked$timeout, 1L)
 })
 
-test_that("a move between 0.5.0, 0.5.1 and 0.5.2 re-queues nothing", {
+test_that("a move between 0.5.0, 0.5.1, 0.5.2 and 0.5.3 re-queues nothing without an export pattern", {
   skip_on_os("windows")
   stub_dir <- withr::local_tempdir()
   out      <- withr::local_tempdir()
   io <- .pin_io(c(pkgA = "1.0"))
   stub <- function(build) {
     .stub_analyzer_bin(stub_dir, build, reads = c("0.0.1", "1.0"),
-                       input_kind = ANALYZER_INPUT_KIND, stats = TRUE)
+                       input_kind = ANALYZER_INPUT_KIND, stats = TRUE, patterns = TRUE)
   }
   withr::local_envvar(RPKG_ANALYZER_BIN = stub("0.5.0"))
   expect_identical(.pin_run(io, out)$n_fresh, 1L)
 
-  for (build in c("0.5.1", "0.5.2", "0.5.0")) {
+  for (build in c("0.5.1", "0.5.2", "0.5.3", "0.5.0")) {
     stub(build)
     moved <- .pin_run(io, out)
     expect_true("dataset scans invalidated by analyzer change: 0" %in% moved$messages,
                 info = build)
     expect_true("packages to re-read under this analyzer: 0" %in% moved$messages, info = build)
-    expect_true(sprintf("analyzer %s, output class 0.5.0 0.5.1 0.5.2; latest rows on class: 1 of 1",
+    expect_true(sprintf("analyzer %s, output class 0.5.0 0.5.1 0.5.2 0.5.3; latest rows on class: 1 of 1",
                         build) %in% moved$messages, info = build)
     expect_identical(moved$n_shard, 0L, info = build)
   }

@@ -39,7 +39,7 @@ MAX_ANALYZER_READ_ATTEMPTS <- 2L
 # analyzer gate report quoted in the pin PR shows, but for the rows
 # ANALYZER_REREAD names. A build not listed stands alone, so leaving one out
 # costs a rescan and never skips one.
-ANALYZER_SAME_OUTPUT <- c("0.5.0", "0.5.1", "0.5.2")
+ANALYZER_SAME_OUTPUT <- c("0.5.0", "0.5.1", "0.5.2", "0.5.3")
 
 # Rows of those builds that are read again all the same: the ones `builds`
 # wrote with `column` above 0.

@@ -37,12 +37,13 @@ v3 <- c("1.0", "1.1", "1.2")
 }
 
 # A repository of tagged releases whose NAMESPACE differs per tag; a NULL one has none.
-.vs_repo <- function(dir, namespaces) {
+.vs_repo <- function(dir, namespaces, encoding = NULL) {
   dir.create(dir, recursive = TRUE)
   .vs_git(dir, "init", "-q")
   for (v in names(namespaces)) {
     unlink(file.path(dir, "NAMESPACE"))
-    writeLines(c(paste("Package: p", v), paste("Version:", v)), file.path(dir, "DESCRIPTION"))
+    writeLines(c(paste("Package: p", v), paste("Version:", v),
+                 if (!is.null(encoding)) paste("Encoding:", encoding)), file.path(dir, "DESCRIPTION"))
     if (!is.null(namespaces[[v]])) writeLines(namespaces[[v]], file.path(dir, "NAMESPACE"))
     .vs_git(dir, "add", "-A")
     .vs_git(dir, "commit", "-q", "--allow-empty", "-m", shQuote(v))
@@ -78,6 +79,19 @@ test_that("an equal commit with another tree is read, and an unknown tree on eit
 test_that("rows outside the output class are read, a fallback row included", {
   pr <- .vs_prior(v3); pr$stored$analyzer_version <- c("0.4.0", NA, "0.5.1")
   expect_identical(.vs_plan(v3, pr)$reason, c("class", "class", NA))
+})
+test_that("a version after one that is read again has its export diff redone", {
+  # The new build is pinned because it reads a NAMESPACE differently, and the
+  # pipeline's own reading may have changed with it.
+  pr <- .vs_prior(v3); pr$stored$analyzer_version[1L] <- "0.4.0"
+  expect_identical(.vs_plan(v3, pr)$pred_changed, c(FALSE, TRUE, FALSE))
+  pr <- .vs_prior(v3); pr$stored$reread[2L] <- TRUE
+  p <- .vs_plan(v3, pr)
+  expect_identical(p$reason, c(NA, "class", NA)); expect_identical(p$pred_changed, c(FALSE, FALSE, TRUE))
+  # Whatever the reason it is given: a row of another build may also lack its commit.
+  pr <- .vs_prior(v3); pr$stored$analyzer_version[1L] <- "0.4.0"; pr$state$commit_sha[1L] <- NA
+  p <- .vs_plan(v3, pr)
+  expect_identical(p$reason, c("unrecorded", NA, NA)); expect_identical(p$pred_changed, c(FALSE, TRUE, FALSE))
 })
 test_that("an older rows_generation is read, and a NULL one counts as 1", {
   pr <- .vs_prior(v3); pr$state$rows_generation <- c(NA, 0L, 1L)
@@ -125,17 +139,21 @@ test_that("an API row is the walk's: exports added and removed against the versi
   expect_identical(.api_row("p", "1.0", character(0L), NULL)$exports_added, "[]")
 })
 test_that("a version's exports read alone are the ones a full extraction gives", {
-  src <- .vs_repo(file.path(withr::local_tempdir(), "src"),
-                  list("1.0" = "export(a)", "1.1" = c("export(a)", "export(b)"),
-                       "1.2" = c("exportPattern(\"^z\")", "export(c)")))
-  for (ver in c("1.0", "1.1", "1.2")) {
-    tmp <- withr::local_tempdir()
-    files <- extract_version(src, ver, tmp)
-    ctx <- build_context("p", ver, ver, "2026-01-01", files,
-                         function(path) paste(readLines(file.path(tmp, path), warn = FALSE), collapse = "\n"))
-    full <- ctx$namespace$exports %||% character(0L)
-    expect_true(length(full) > 0L)
-    expect_identical(.exports_at(src, ver, "p", ver), full)
+  latin1 <- rawToChar(c(charToRaw("export('caf"), as.raw(0xe9), charToRaw("')")))
+  for (encoding in list(NULL, "latin1")) {
+    src <- .vs_repo(file.path(withr::local_tempdir(), "src"), encoding = encoding,
+                    list("1.0" = "export(a)", "1.1" = c("export(a)", "export(b)"),
+                         "1.2" = c("exportPattern(\"^z\")", "export(c)"), "1.3" = latin1))
+    for (ver in c("1.0", "1.1", "1.2", "1.3")) {
+      tmp <- withr::local_tempdir()
+      files <- extract_version(src, ver, tmp)
+      ctx <- build_context("p", ver, ver, "2026-01-01", files,
+                           function(path) paste(readLines(file.path(tmp, path), warn = FALSE), collapse = "\n"))
+      full <- ctx$namespace$exports %||% character(0L)
+      expect_true(length(full) > 0L)
+      expect_identical(.exports_at(src, ver, "p", ver), full)
+    }
+    expect_identical(full, if (is.null(encoding)) "caf\ufffd" else "caf\u00e9")
   }
 })
 test_that("a version without a NAMESPACE exports nothing", {

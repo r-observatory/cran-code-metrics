@@ -71,6 +71,40 @@ test_that("parse_namespace ignores comment lines", {
   expect_false("print.bar" %in% ns$S3method)
 })
 
+test_that("parse_namespace takes the quotes and backticks off a name, and decodes a string, as R does", {
+  ns <- parse_namespace(paste(
+    "export(`%||%`, 'b', \"c\", `d<-`, plain)",
+    "export(\"e\\\\f\", r\"(g)\", R\"[h]\")",
+    "S3method(`[`, foo)",
+    "importFrom(rlang, `%||%`)", sep = "\n"))
+  expect_identical(ns$exports, c("%||%", "b", "c", "d<-", "plain", "e\\f", "g", "h"))
+  expect_identical(ns$S3method, "[.foo")
+  expect_identical(ns$importFrom, "rlang::%||%")
+})
+
+# A NAMESPACE with an e acute as Latin-1 writes it, in a comment and in a name.
+.latin1_namespace <- function() {
+  rawToChar(c(charToRaw("# caf"), as.raw(0xe9), charToRaw("\nexport(foo, 'caf"), as.raw(0xe9),
+              charToRaw("')\n")))
+}
+
+test_that("a NAMESPACE that is not UTF-8 is read by DESCRIPTION's Encoding, and never as exporting nothing", {
+  exports <- function(encoding, files = c("DESCRIPTION", "NAMESPACE")) {
+    text <- list(DESCRIPTION = paste0("Package: p\nVersion: 1.0\n", encoding),
+                 NAMESPACE = .latin1_namespace())
+    build_context("p", "1.0", "1.0", "2026-01-01", files,
+                  function(path) if (path %in% files) text[[path]] else "")$namespace$exports
+  }
+  for (latin1 in c("Encoding: latin1\n", "Encoding: ISO-8859-1\n")) {
+    expect_identical(exports(latin1), c("foo", "caf\u00e9"), info = latin1)
+  }
+  # The letter is lost where its encoding is not known, and nothing else is.
+  for (other in c("", "Encoding: UTF-8\n", "Encoding: latin2\n")) {
+    expect_identical(exports(other), c("foo", "caf\ufffd"), info = other)
+  }
+  expect_identical(exports("", files = "NAMESPACE"), c("foo", "caf\ufffd"))
+})
+
 test_that("parse_namespace returns empty vectors for blank input", {
   ns <- parse_namespace("")
   expect_equal(ns$exports,    character(0L))

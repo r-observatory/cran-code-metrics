@@ -798,7 +798,10 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
       else if (isTRUE(analyzer_at_least(build, "0.5.0")) && !v[[i]] %in% prior$text_ok) "text"
       else NA_character_
     if (is.na(out$reason[[i]])) {
+      # This version's diff is against the exports of the one before it, and
+      # reading that one again may give it others.
       out$pred_changed[[i]] <- !v[[i]] %in% prior$api$version ||
+        (i > 1L && !is.na(out$reason[[i - 1L]])) ||
         !same(ss$prev_version[[s]], if (i > 1L) v[[i - 1L]] else NA_character_) ||
         !same(ss$prev_commit[[s]], if (i > 1L) versions_df$commit[[i - 1L]] else NA_character_)
     }
@@ -825,7 +828,8 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
 .exports_at <- function(repo, ref, package, version) {
   err_file <- tempfile("git_ls_tree_", fileext = ".err")
   on.exit(unlink(err_file), add = TRUE)
-  out <- suppressWarnings(system2("git", c("-C", repo, "ls-tree", "--name-only", ref, "--", "NAMESPACE"),
+  out <- suppressWarnings(system2("git", c("-C", repo, "ls-tree", "--name-only", ref, "--",
+                                           "DESCRIPTION", "NAMESPACE"),
                                   stdout = TRUE, stderr = err_file, timeout = GIT_TIMEOUT))
   status <- attr(out, "status") %||% 0L
   if (!identical(as.integer(status), 0L)) {
@@ -833,11 +837,12 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
     l <- l[grepl("[^[:space:]]", l, useBytes = TRUE)]
     stop(.extract_failure("archive", ref, as.integer(status), if (length(l)) l[[1L]] else ""))
   }
-  # git archive exits 128 on a pathspec that matches nothing
-  if (!length(out)) return(character(0L))
+  # git archive exits 128 on a pathspec that matches nothing. DESCRIPTION gives
+  # the encoding of a NAMESPACE that is not UTF-8.
+  if (!"NAMESPACE" %in% out) return(character(0L))
   tmp <- tempfile("exports_")
   on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
-  files <- extract_version(repo, ref, tmp, paths = "NAMESPACE")
+  files <- extract_version(repo, ref, tmp, paths = as.character(out))
   read_fn <- function(path) {
     full <- file.path(tmp, path)
     if (!file.exists(full)) return("")

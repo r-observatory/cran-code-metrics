@@ -216,7 +216,7 @@ test_that("the versions with a pattern and those of a listed package are read ag
   log <- attr(.vs_run(out, root, .RR_LATEST), "log")
   expect_true(any(grepl("^shard plan: 3 pkgs this shard", log)))
   expect_true(any(grepl(paste("^version skip: read 8 of 9 listed versions \\(class 8\\);",
-                              "diffs redone: 0; queued with nothing read: 0$"), log)))
+                              "diffs redone: 1; queued with nothing read: 0$"), log)))
   expect_identical(.rr_written_by(out, "0.5.3"),
                    sort(c("every 1.0", "every 1.9", "every 1.10", "older 1.0", "older 1.9",
                           "quoted 1.0", "quoted 1.9", "quoted 1.10")))
@@ -345,4 +345,78 @@ test_that("an exported flag and export counts the analyzer leaves null are store
   expect_identical(counts, data.frame(a = "null", b = "null", c = "null", d = "null", n = 12L))
   flags <- .vst_query(out, "SELECT package, typeof(exported) t FROM cran_functions ORDER BY package")
   expect_identical(flags, data.frame(package = c("every", "none", "older", "quoted"), t = "null"))
+})
+
+# ---- a NAMESPACE this pipeline's own parser used to misread ---------------------
+
+# The sources above and three more packages, which export `a` in every version as
+# `none` does. In 1.9 alone the NAMESPACE of `latin` is not UTF-8 and `ticks` has
+# the name in backticks. Both are on the rule's list. `ticked` is not: it has the
+# backticks beside a pattern, in 1.0 alone.
+.rr_misread <- function(frame = parent.frame()) {
+  rule <- .RR_RULE
+  rule$packages <- c("latin", "ticks")
+  root <- .rr_sources(rule, frame)
+  latin1 <- rawToChar(c(charToRaw("# caf"), as.raw(0xe9)))
+  spaces <- list(latin  = list("export(a)", c(latin1, "export(a)"), "export(a)"),
+                 ticks  = list("export(a)", "export(`a`)", "export(a)"),
+                 ticked = list(c("exportPattern(\"^z\")", "export(`a`)"), "export(a)", "export(a)"))
+  for (p in names(spaces)) {
+    src <- .vst_source(root, p, character(0L))
+    for (i in 1:3) .vst_release(src, p, c("1.0", "1.9", "1.10")[[i]], spaces[[p]][[i]])
+  }
+  root
+}
+.RR_MISREAD <- c(latin = "1.10", none = "1.10", ticked = "1.10", ticks = "1.10")
+
+# The API history of a package, and the summary columns computed from it.
+.rr_api <- function(out, pkg) {
+  list(.vst_query(out, paste("SELECT version, exports_added, exports_removed, n_exports",
+                             "FROM cran_api_history WHERE package = ? ORDER BY version"), list(pkg)),
+       .vst_query(out, sprintf('SELECT version, %s FROM "%s" WHERE package = ? ORDER BY version',
+                               paste(.CROSS_VERSION_COLS, collapse = ", "), SUMMARY_TABLE), list(pkg)))
+}
+
+test_that("a NAMESPACE that is not UTF-8, or a name in backticks, shows no export as removed or added", {
+  root <- .rr_misread(); .rr_stub("0.5.3")
+  out <- withr::local_tempdir()
+  .vs_run(out, root, .RR_MISREAD)
+  same <- .rr_api(out, "none")
+  expect_identical(same[[1L]]$n_exports, c(1L, 1L, 1L))
+  expect_identical(same[[2L]]$is_breaking, c(0L, 0L, 0L))
+  for (p in c("latin", "ticks")) expect_identical(.rr_api(out, p), same, info = p)
+  expect_identical(.rr_api(out, "ticked")[[1L]]$exports_removed, c("[]", "[]", '["pattern:^z"]'))
+})
+
+test_that("a re-read repairs what the old parser stored, in the versions after it too", {
+  root <- .rr_misread(); .rr_stub("0.5.2")
+  out <- withr::local_tempdir()
+  .vs_run(out, root, .RR_MISREAD)
+  full <- .vs_copy(out)
+  # What the parser before this one stored.
+  old <- function(pkg, version, added, removed, n) {
+    .vs_exec(out, sprintf(paste("UPDATE cran_api_history SET exports_added = '%s', exports_removed = '%s',",
+                                "n_exports = %d WHERE package = '%s' AND version = '%s'"),
+                          added, removed, n, pkg, version))
+    .vs_exec(out, sprintf(paste('UPDATE "%s" SET exports_removed_n = 1, is_breaking = 1',
+                                "WHERE package = '%s' AND version = '%s'"), SUMMARY_TABLE, pkg, version))
+  }
+  old("latin",  "1.9",  "[]",        '["a"]', 0L)
+  old("latin",  "1.10", '["a"]',     "[]",    1L)
+  old("ticks",  "1.9",  '["`a`"]',   '["a"]', 1L)
+  old("ticks",  "1.10", '["a"]',     '["`a`"]', 1L)
+  old("ticked", "1.0",  '["pattern:^z","`a`"]', "[]", 2L)
+  old("ticked", "1.9",  '["a"]',     '["pattern:^z","`a`"]', 1L)
+
+  .rr_stub("0.5.3")
+  log <- attr(.vs_run(out, root, .RR_MISREAD), "log")
+  # `ticked` 1.9 is not read, as its row is right but for the export diff.
+  expect_identical(.rr_written_by(out, "0.5.3"),
+                   sort(c(paste("latin", c("1.0", "1.9", "1.10")), paste("ticks", c("1.0", "1.9", "1.10")),
+                          "ticked 1.0")))
+  expect_true(any(grepl("diffs redone: 1;", log, fixed = TRUE)))
+  .vs_run(full, root, .RR_MISREAD, skip = FALSE, requeue = names(.RR_MISREAD))
+  for (p in names(.RR_MISREAD)) expect_identical(.rr_rows(out, p), .rr_rows(full, p), info = p)
+  .vs_run(out, root, .RR_MISREAD)
+  expect_identical(.rr_status(out)$n_shard, 0L)
 })

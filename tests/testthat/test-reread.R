@@ -236,8 +236,12 @@ test_that("a version whose tag is gone, and one no analyzer has read, do not hol
   .vst_git(file.path(root, "every.git"), "tag", "-d", "1.9")
 
   .rr_stub("0.5.3", reads = c("1.9", "1.10"))
-  .vs_run(out, root, .RR_LATEST)
-  expect_identical(.rr_status(out)$n_shard, 2L)
+  # A shard at a time, as the workflow's loop takes them.
+  for (left in 1:0) {
+    .vs_run(out, root, .RR_LATEST, shard_size = 1L)
+    expect_identical(.rr_status(out)[c("n_shard", "n_remaining")],
+                     list(n_shard = 1L, n_remaining = left))
+  }
   expect_identical(.rr_written_by(out, "0.5.3"), c("every 1.10", "older 1.9"))
   expect_identical(.rr_written_by(out, "0.5.2"), c("none 1.10", "none 1.9", "older 1.10"))
   expect_identical(.vst_query(out, sprintf(

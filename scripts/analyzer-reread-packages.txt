@@ -7,9 +7,11 @@
 #
 # Made on 2026-12-22 from github.com/cran: the NAMESPACE of every tag that is a
 # version, read through GitHub's GraphQL API (34,880 packages, 212,370 versions,
-# 112,083 different files). 0.5.2 and 0.5.3 each read a small package made of
-# every file with one of those characters or not in UTF-8, and of 1,361 others.
-# The files that gave different records were the ones that meet the condition.
+# 112,083 different files).
+# Of the files without a counted pattern, 0.5.2 and 0.5.3 both read every one
+# that has such a character anywhere or is not UTF-8, and 1,361 others, each in a
+# small package made for it. The files that gave different records were the ones
+# that meet the condition.
 #
 # Not seen: seven packages that have no repository there yet and no rows, and
 # ukbtools, whose repository is blocked. CRAN's own copies of it do not qualify.

@@ -586,9 +586,9 @@
 # The stored rows a plan reads, per package, taken before the fork because a
 # worker has no database. A list named by `pkgs`; a package with nothing stored
 # gets zero-row frames. `text_ok` is the versions a 0.5.0 or later build read,
-# and `reread` marks the rows ANALYZER_REREAD wants read again under `build`.
-.prior_state <- function(con, text_con, pkgs, output_class, chunk = 500L,
-                         build = NA_character_, reread = ANALYZER_REREAD) {
+# and `reread` marks the rows that rule wants read again under `build`. Neither
+# has a default: a plan made without them would skip what the queue sent it.
+.prior_state <- function(con, text_con, pkgs, output_class, build, reread, chunk = 500L) {
   pkgs <- as.character(pkgs)
   summary_types <- c(version = "character", analyzer_version = "character",
                      n_fns_r_null = "logical", detail_scanned = "integer",
@@ -744,30 +744,57 @@
   if (build %in% same_output) as.character(same_output) else build
 }
 
-# SQL that is 1 on a summary row ANALYZER_REREAD wants read again under `build`
-# and 0 on every other. The queue, the read plan and the count of rows on the
-# class all ask it, so they cannot disagree about a row. A table without the
-# rule's column has no count on any row, which reads as a row to read again.
-.reread_sql <- function(con, build, reread = ANALYZER_REREAD) {
+# ANALYZER_REREAD with the packages its file lists, or NULL when there is no
+# rule. The file holds one package a line, and lines that start with # are
+# notes. A list that cannot be read stops the run: without it, the rows of its
+# packages would count as current and nothing would say so.
+.reread_rule <- function(rule = ANALYZER_REREAD, path = ANALYZER_REREAD_FILE) {
+  if (is.null(rule)) return(NULL)
+  if (!file.exists(path)) stop(sprintf("ANALYZER_REREAD_FILE %s does not exist", path), call. = FALSE)
+  pkgs <- trimws(readLines(path, warn = FALSE))
+  pkgs <- pkgs[nzchar(pkgs) & !startsWith(pkgs, "#")]
+  if (!length(pkgs) || anyDuplicated(pkgs) || !all(grepl("^[A-Za-z][A-Za-z0-9.]*$", pkgs))) {
+    stop(sprintf("ANALYZER_REREAD_FILE %s must hold one package a line, each once", path), call. = FALSE)
+  }
+  c(rule, list(packages = pkgs))
+}
+
+# SQL that is 1 on a summary row the rule wants read again under `build` and 0
+# on every other. The queue, the read plan and the count of rows on the class
+# all ask it, so they cannot disagree about a row. A table without a column the
+# rule names has no value on any row, which reads as a row to read again.
+.reread_sql <- function(con, build, reread) {
   if (is.null(reread) || !length(.analyzer_output_class(build, character(0L))) ||
       build %in% reread$builds || !SUMMARY_TABLE %in% DBI::dbListTables(con)) {
     return("0")
   }
   fields <- DBI::dbListFields(con, SUMMARY_TABLE)
   if (!"analyzer_version" %in% fields) return("0")
-  count <- if (reread$column %in% fields) {
-    sprintf("IFNULL(%s, 1)", DBI::dbQuoteIdentifier(con, reread$column))
-  } else {
-    "1"
-  }
-  sprintf("(IFNULL(analyzer_version, '') IN (%s) AND %s > 0)",
-          paste(DBI::dbQuoteString(con, reread$builds), collapse = ", "), count)
+  literals <- function(x) paste(DBI::dbQuoteString(con, x), collapse = ", ")
+  when <- c(
+    if (!is.null(reread$column)) {
+      if (reread$column %in% fields) {
+        sprintf("IFNULL(%s, 1) > 0", DBI::dbQuoteIdentifier(con, reread$column))
+      } else {
+        "1"
+      }
+    },
+    if (length(reread$packages)) sprintf("package IN (%s)", literals(reread$packages)),
+    if (!is.null(reread$since)) {
+      if ("assessed_at" %in% fields) {
+        sprintf("(assessed_at IS NULL OR assessed_at >= %s)", literals(reread$since))
+      } else {
+        "1"
+      }
+    })
+  if (!length(when)) return("0")
+  sprintf("(IFNULL(analyzer_version, '') IN (%s) AND (%s))", literals(reread$builds),
+          paste(when, collapse = " OR "))
 }
 
 # Latest rows written by a build in the running build's class and not wanted
-# again by ANALYZER_REREAD, and all latest rows: how far a rescan has come.
-.n_latest_on_class <- function(con, build, same_output = ANALYZER_SAME_OUTPUT,
-                               reread = ANALYZER_REREAD) {
+# again by the rule `reread`, and all latest rows: how far a rescan has come.
+.n_latest_on_class <- function(con, build, same_output = ANALYZER_SAME_OUTPUT, reread) {
   out <- c(on_class = 0L, latest = 0L)
   if (!SUMMARY_TABLE %in% DBI::dbListTables(con)) return(out)
   fields <- DBI::dbListFields(con, SUMMARY_TABLE)
@@ -1076,14 +1103,14 @@
   sort(unique(want$package[!paste(want$package, want$version, sep = "\r") %in% have]))
 }
 
-#' Packages with a stored version that ANALYZER_REREAD wants read again,
+#' Packages with a stored version that the rule `reread` wants read again,
 #' restricted to the current universe and excluding the packages the caller names.
 #'
 #' Any version counts, not the latest alone: a package may have had a pattern in
 #' its older versions only. Not filtered by the analyzer read attempts. A row
 #' named here was written by an analyzer, so a build that cannot read it fails
 #' the package, and the verdict parks it.
-.reread_todo <- function(con, build, universe_pkgs, skip_pkgs, reread = ANALYZER_REREAD) {
+.reread_todo <- function(con, build, universe_pkgs, skip_pkgs, reread) {
   wanted <- .reread_sql(con, build, reread)
   if (identical(wanted, "0")) return(character(0L))
   pkgs <- DBI::dbGetQuery(con, sprintf('SELECT DISTINCT package FROM "%s" WHERE %s',
@@ -1618,9 +1645,11 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
   tried_pkgs <- setdiff(.tried_this_run(con, run_id), perm_fail_pkgs)
   skip_pkgs  <- c(perm_fail_pkgs, tried_pkgs)
 
-  # Which builds count as this one, and how many latest rows they wrote.
+  # Which builds count as this one, which of their rows are read again all the
+  # same, and how many latest rows that leaves.
   output_class <- .analyzer_output_class(analyzer_version)
-  on_class     <- .n_latest_on_class(con, analyzer_version)
+  reread       <- .reread_rule()
+  on_class     <- .n_latest_on_class(con, analyzer_version, reread = reread)
   message(sprintf("analyzer %s, output class %s; latest rows on class: %d of %d",
                   analyzer_version %||% "none",
                   if (length(output_class)) paste(output_class, collapse = " ") else "none",
@@ -1695,7 +1724,7 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
     message(sprintf("packages with a Transit version to read: %d", length(transit_todo)))
     # And any package with a version this build reads differently from the listed
     # build that wrote it. The version leaves the queue once this build has read it.
-    reread_todo <- .reread_todo(con, analyzer_version, universe$package, skip_pkgs)
+    reread_todo <- .reread_todo(con, analyzer_version, universe$package, skip_pkgs, reread)
     message(sprintf("packages with a version to read again (ANALYZER_REREAD): %d",
                     length(reread_todo)))
     todo_pkgs <- sort(unique(c(changed, backfill, detail_backfill, dataset_backfill,
@@ -1768,7 +1797,8 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
   # --bootstrap, there is no prior and every version is read.
   skip_on  <- isTRUE(VERSION_SKIP) && !isTRUE(force_full)
   prior_of <- if (skip_on) {
-    .prior_state(con, text_con, shard_pkgs, output_class, build = analyzer_version)
+    .prior_state(con, text_con, shard_pkgs, output_class, build = analyzer_version,
+                 reread = reread)
   } else {
     list()
   }
@@ -2156,7 +2186,8 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
                     n_datasets_unmeasured = .n_datasets_unmeasured(data_con),
                     analyzer_version = analyzer_version,
                     output_class = I(output_class),
-                    n_latest_on_build = .n_latest_on_class(con, analyzer_version)[["on_class"]],
+                    n_latest_on_build = .n_latest_on_class(con, analyzer_version,
+                                                           reread = reread)[["on_class"]],
                     n_versions_unrecorded = .n_versions_unrecorded(con),
                     # Whole database, like the line above: a shard's own figures
                     # are in its log, and the last shard may have written nothing.
@@ -2641,6 +2672,7 @@ if (identical(sys.nframe(), 0L)) {
   source(file.path(.script_dir, "release_text.R"))
   source(file.path(.script_dir, "retention.R"))
   TRANSIT_VERSIONS_FILE <- file.path(.script_dir, "transit-versions.csv")
+  ANALYZER_REREAD_FILE  <- file.path(.script_dir, "analyzer-reread-packages.txt")
 
   args <- commandArgs(trailingOnly = TRUE)
 

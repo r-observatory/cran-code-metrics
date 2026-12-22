@@ -2,6 +2,10 @@
 
 # The suite runs in record mode whatever the shell exports; a skip test turns it on.
 .local_global("VERSION_SKIP", FALSE, frame = testthat::teardown_env())
+# The tests run from tests/testthat, and a run names the file from the root.
+.local_global("ANALYZER_REREAD_FILE",
+              normalizePath(test_path("..", "..", "scripts", basename(ANALYZER_REREAD_FILE))),
+              frame = testthat::teardown_env())
 
 # One .vst_run() with the version skip on, or off when skip is FALSE.
 .vs_run <- function(out_dir, root, latest, skip = TRUE, ...) {

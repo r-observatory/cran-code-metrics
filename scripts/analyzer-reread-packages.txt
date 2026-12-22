@@ -1,0 +1,133 @@
+# Packages whose stored rows 0.5.3 writes differently from 0.5.0, 0.5.1 and 0.5.2
+# for a reason no column shows. ANALYZER_REREAD in scripts/config.R uses this list.
+#
+# A package is here when a version without a counted exportPattern() has a
+# NAMESPACE that is not UTF-8, or an export() with a name in single quotes or
+# backticks, a raw string, or a string with a backslash.
+#
+# Made on 2026-12-22 from github.com/cran: the NAMESPACE of every tag that is a
+# version, read through GitHub's GraphQL API (34,880 packages, 212,370 versions,
+# 112,083 different files). 0.5.2 and 0.5.3 each read a small package made of
+# every file with one of those characters or not in UTF-8, and of 1,361 others.
+# The files that gave different records were the ones that meet the condition.
+#
+# Not seen: seven packages that have no repository there yet and no rows, and
+# ukbtools, whose repository is blocked. CRAN's own copies of it do not qualify.
+CePa
+CheckDigit
+CorporaCoCo
+GGMselect
+GetoptLong
+GlobalOptions
+HaploSim
+IP
+ISOpureR
+LEANR
+MTS
+MetricGraph
+NanoStringNorm
+NeuralSens
+NutrienTrackeR
+OPC
+OnAge
+PACE
+PH1XBAR
+PhotoGEA
+R2Cuba
+RCALI
+RJSDMX
+RMongo
+RStackExchange
+RVAideMemoire
+Rapi
+Rdrools
+Rmonkey
+S7
+SOPC
+SVMMaj
+SegCorr
+XML
+adabag
+amt
+asteRisk
+backports
+bdsmatrix
+bedr
+bit
+bit64
+boxplotdbl
+broomExtra
+centralplot
+changepoint.geo
+circlize
+collapse
+corpus
+coxme
+ct
+ddpca
+depcache
+diaplt
+eatTools
+editrules
+elliplot
+ez
+ezpickr
+fExpressCertificates
+fastcluster
+ff
+funMoDisco
+funchir
+gdata
+ggstatsplot
+googlesheets4
+guf
+huxtable
+hwriter
+infochimps
+interprocess
+jobqueue
+mboxr
+mefa4
+meteoForecast
+mgwrsar
+modeest
+nimble
+nmcdr
+openCR
+openSkies
+pack
+pairwiseComparisons
+performanceEstimation
+permute
+pkgcond
+poplite
+pow.int
+prodlim
+qualityTools
+rasterVis
+rbiom
+rclipboard
+redlist
+relsurv
+revtools
+rgp
+scidb
+secr
+secrdesign
+semaphore
+sideChannelAttack
+sociome
+spam
+summarytools
+suppr
+synthesisr
+tdr
+tikzDevice
+timetools
+twitteR
+vyos
+waiter
+webqueue
+xplainfi
+xts
+youtubecaption

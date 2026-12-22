@@ -41,22 +41,31 @@ MAX_ANALYZER_READ_ATTEMPTS <- 2L
 # costs a rescan and never skips one.
 ANALYZER_SAME_OUTPUT <- c("0.5.0", "0.5.1", "0.5.2", "0.5.3")
 
-# Rows of those builds that are read again all the same: the ones `builds`
-# wrote with `column` above 0.
+# Rows of those builds that are read again all the same. A row that one of
+# `builds` wrote is read again when any of these holds:
 #
-# 0.5.3 counts a function as exported when an exportPattern() in the NAMESPACE
-# matches its name. The builds before it did not, so their exported flags and
-# export counts are out of date where the package has a pattern, and
-# export_patterns is the number of patterns. Every other row is the same.
+# - `column` is above 0. 0.5.3 counts a function as exported when an
+#   exportPattern() in the NAMESPACE matches its name, and the builds before it
+#   did not. export_patterns is the number of patterns.
+# - ANALYZER_REREAD_FILE lists its package. 0.5.3 also reads names in quotes or
+#   backticks, and a NAMESPACE that is not UTF-8. No column shows either, so the
+#   packages were found by reading the NAMESPACE of every version.
+# - It was written on or after `since`, the day that list was made. A version
+#   that came out later may need to be on it.
 #
-# A row with no count is read again too, since it may have a pattern. That
-# happens once, because the row written in its place names the new build.
+# Every other row is the same. A row with no count or no day is read again too,
+# since it may be one of these. All of this happens once, because the row
+# written in its place names the new build.
 #
 # The rule rests while one of `builds` is running: that build would write the
 # same row again, and the package would never leave the queue. A build after
-# 0.5.3 that changes nothing needs only its place in the list above. One that
-# changes other rows replaces this rule, and NULL means there are none.
-ANALYZER_REREAD <- list(builds = c("0.5.0", "0.5.1", "0.5.2"), column = "export_patterns")
+# 0.5.3 that changes nothing needs only its place in the list above. For one
+# that changes other rows, replace this rule only when no row it names is left,
+# and otherwise keep both conditions: a row it no longer names counts as
+# current. NULL means there is no rule.
+ANALYZER_REREAD <- list(builds = c("0.5.0", "0.5.1", "0.5.2"), column = "export_patterns",
+                        since = "2026-12-22")
+ANALYZER_REREAD_FILE <- file.path("scripts", "analyzer-reread-packages.txt")
 
 # Timeouts, crashes and git timeouts a package may take under one analyzer
 # build and one WORKER_TIMEOUT before it is parked. A timeout costs a worker

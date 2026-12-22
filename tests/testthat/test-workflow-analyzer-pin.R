@@ -25,9 +25,11 @@ test_that("0.5.0 to 0.5.3 count as one build and 0.4.0 stands alone, so this pin
   expect_identical(.analyzer_output_class("0.4.0"), "0.4.0")
 })
 
-test_that("of the listed builds 0.5.3 alone matches export patterns, so it reads the others' pattern rows again", {
-  expect_identical(ANALYZER_REREAD,
-                   list(builds = setdiff(ANALYZER_SAME_OUTPUT, "0.5.3"), column = "export_patterns"))
+test_that("of the listed builds 0.5.3 alone reads exports as R does, so it reads the rows that change again", {
+  expect_identical(ANALYZER_REREAD, list(builds = setdiff(ANALYZER_SAME_OUTPUT, "0.5.3"),
+                                         column = "export_patterns", since = "2026-12-22"))
+  pkgs <- .reread_rule()$packages
+  expect_identical(pkgs, sort(pkgs, method = "radix"))
 })
 
 test_that("the installed analyzer reports the pinned build, as the class names it", {
@@ -221,6 +223,8 @@ test_that("a move between 0.5.0, 0.5.1, 0.5.2 and 0.5.3 re-queues nothing withou
   }
   withr::local_envvar(RPKG_ANALYZER_BIN = stub("0.5.0"))
   expect_identical(.pin_run(io, out)$n_fresh, 1L)
+  # Read before the list of packages was made, as nearly every stored row was.
+  .pin_execute(out, sprintf('UPDATE "%s" SET assessed_at = \'2026-10-05\'', SUMMARY_TABLE))
 
   for (build in c("0.5.1", "0.5.2", "0.5.3", "0.5.0")) {
     stub(build)

@@ -91,10 +91,12 @@ Moving the rpkg-analyzer pin re-queues every package unless `ANALYZER_SAME_OUTPU
 `ANALYZER_REREAD`, beside the list, names the rows of listed builds that the pinned build writes differently, so that they are read again. It gives the builds that wrote them and three conditions, and a row that meets any of them is one:
 
 - A summary column is above 0. 0.5.3 counts a function as exported when an `exportPattern()` in the NAMESPACE matches its name, and the builds before it did not. `export_patterns` is the number of patterns.
-- `scripts/analyzer-reread-packages.txt` lists its package. 0.5.3 also reads names in quotes or backticks in `export()`, and a NAMESPACE that is not UTF-8. No column shows either, so the packages were found by reading the NAMESPACE of every version. The top of the file says how.
+- `scripts/analyzer-reread-packages.txt` lists its package. 0.5.3 also reads names in quotes or backticks in `export()`, and a NAMESPACE that is not UTF-8. No column shows either, so the packages were found by reading the NAMESPACE of every version. The top of the file says how, and `tools/list-reread-packages.R` makes the list again.
 - It was written on or after `since`, the day the list was made. A version that came out later may belong on the list.
 
 A row with no count or no day is read again too, since it may be one of these. A package with such a row is queued, and only those versions are read again, each once. While one of the builds the rule names is pinned the rule does nothing, so 0.5.3 can be on `ANALYZER_SAME_OUTPUT` before the pin moves, and a pin moved back reads nothing again. Each run prints how many packages have a version to read again, and `n_latest_on_build` leaves out the latest rows among them. A run stops when the list is missing or spoilt, because its packages would otherwise count as current.
+
+The same versions get new export diffs. `exports_added`, `exports_removed` and `n_exports` come from the pipeline's own reading of the NAMESPACE, not from the analyzer. It used to take a NAMESPACE that is not UTF-8 for one that exports nothing, and to keep the backticks of a name. It now reads both as 0.5.3 does. When a version is read again, the diff of the version after it is worked out again too, even if that one is not read.
 
 When none are left, look at `parked` in the manifests. A package that the new build could not read keeps its old rows, and is parked after repeated failures. While it is parked it gets no new releases either. `--unpark` tries it again, and `analyze` or `timeout` above 0 there means some rows are still the old build's.
 

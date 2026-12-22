@@ -288,7 +288,8 @@ test_that("with ROWS_GOLDEN_ADVISORY=1 a golden that no longer holds skips with 
     stored = data.frame(version = s$version, analyzer_version = class, n_fns_r_null = FALSE,
                         detail_scanned = as.integer(s$detail_scanned), datasets_scanned = 1L,
                         latest = !is.na(s$latest_release_date), released = s$released,
-                        dep_list = s$dep_list, authors = s$authors, stringsAsFactors = FALSE),
+                        dep_list = s$dep_list, authors = s$authors, reread = FALSE,
+                        stringsAsFactors = FALSE),
     api = walk$api[, c("version", "exports_added", "exports_removed", "n_exports")],
     state = walk$state[, setdiff(.VERSION_STATE_COLS, "package")],
     text_ok = s$version, class = class)

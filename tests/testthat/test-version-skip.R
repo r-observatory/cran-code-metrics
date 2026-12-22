@@ -14,7 +14,7 @@
                         detail_scanned = ifelse(newest, 1L, NA_integer_),
                         datasets_scanned = ifelse(newest, 1L, NA_integer_), latest = newest,
                         released = "2026-01-01", dep_list = "[]", authors = "[]",
-                        stringsAsFactors = FALSE),
+                        reread = FALSE, stringsAsFactors = FALSE),
     api = data.frame(version = v, exports_added = "[]", exports_removed = "[]",
                      n_exports = 0L, stringsAsFactors = FALSE),
     state = data.frame(version = v, commit_sha = commits, tree_sha = .vs_trees(v),

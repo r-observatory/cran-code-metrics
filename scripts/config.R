@@ -36,9 +36,27 @@ WORK_DIR           <- "work"
 MAX_ANALYZER_READ_ATTEMPTS <- 2L
 
 # Builds whose output the pinned build reproduces record for record, as the
-# analyzer gate report quoted in the pin PR shows. A build not listed stands
-# alone, so leaving one out costs a rescan and never skips one.
+# analyzer gate report quoted in the pin PR shows, but for the rows
+# ANALYZER_REREAD names. A build not listed stands alone, so leaving one out
+# costs a rescan and never skips one.
 ANALYZER_SAME_OUTPUT <- c("0.5.0", "0.5.1", "0.5.2")
+
+# Rows of those builds that are read again all the same: the ones `builds`
+# wrote with `column` above 0.
+#
+# 0.5.3 counts a function as exported when an exportPattern() in the NAMESPACE
+# matches its name. The builds before it did not, so their exported flags and
+# export counts are out of date where the package has a pattern, and
+# export_patterns is the number of patterns. Every other row is the same.
+#
+# A row with no count is read again too, since it may have a pattern. That
+# happens once, because the row written in its place names the new build.
+#
+# The rule rests while one of `builds` is running: that build would write the
+# same row again, and the package would never leave the queue. A build after
+# 0.5.3 that changes nothing needs only its place in the list above. One that
+# changes other rows replaces this rule, and NULL means there are none.
+ANALYZER_REREAD <- list(builds = c("0.5.0", "0.5.1", "0.5.2"), column = "export_patterns")
 
 # Timeouts, crashes and git timeouts a package may take under one analyzer
 # build and one WORKER_TIMEOUT before it is parked. A timeout costs a worker

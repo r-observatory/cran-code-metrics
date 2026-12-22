@@ -790,7 +790,7 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
       else if (is.na(s) || is.na(ss$commit_sha[[s]])) "unrecorded"
       else if (!same(ss$commit_sha[[s]], versions_df$commit[[i]])) "moved"
       else if (!is.na(ss$tree_sha[[s]]) && !is.na(trees[[i]]) && ss$tree_sha[[s]] != trees[[i]]) "tree"
-      else if (!isTRUE(build %in% prior$class)) "class"
+      else if (!isTRUE(build %in% prior$class) || isTRUE(st$reread[[k]])) "class"
       else if (gen != as.integer(generation)) "generation"
       else if (isTRUE(as.logical(st$n_fns_r_null[[k]]))) "metrics"
       else if (is.na(st$detail_scanned[[k]]) && (detail_all_rows || newest)) "detail"

@@ -50,6 +50,27 @@ parse_dcf <- function(text) {
   out
 }
 
+# NAMESPACE as text parse_namespace() can read, decoded as rpkg-analyzer decodes
+# it from 0.5.3 on. Text that is not UTF-8 is Latin-1 when DESCRIPTION's Encoding
+# says so. With any other Encoding, or none, each byte that is not UTF-8 becomes
+# U+FFFD, so a letter may be lost and a name written in ASCII never is.
+.namespace_text <- function(text, encoding = NULL) {
+  if (validUTF8(text)) return(text)
+  latin1 <- tolower(trimws(encoding %||% "")) %in% c("latin1", "iso-8859-1")
+  if (latin1) iconv(text, "ISO-8859-1", "UTF-8") else iconv(text, "UTF-8", "UTF-8", sub = "\ufffd")
+}
+
+# The name an argument of a NAMESPACE directive gives, as R reads it: without its
+# quotes or backticks. R's parser decodes a string with an escape and a raw one.
+.namespace_name <- function(token) {
+  if (grepl("\\", token, fixed = TRUE) || grepl("^[rR][\"']", token)) {
+    value <- .retry_after_time_limit(parse(text = token, keep.source = FALSE)[[1L]],
+                                     error = function(e) NULL)
+    if (is.character(value) || is.name(value)) return(as.character(value))
+  }
+  gsub("^[\"'`]|[\"'`]$", "", token)
+}
+
 #' Parse a NAMESPACE file into export/import component lists.
 #'
 #' Handles the directives used by CRAN packages:
@@ -62,7 +83,8 @@ parse_dcf <- function(text) {
 #' Comments (# ...) are stripped.  Directives that span multiple physical lines
 #' are NOT supported (NAMESPACE files virtually never do this in practice).
 #'
-#' @param text  Character string containing NAMESPACE file content.
+#' @param text  Character string containing NAMESPACE file content, in UTF-8
+#'   (.namespace_text() makes it so).
 #' @return Named list with character vector components:
 #'   $exports, $importFrom, $S3method, $useDynLib.
 parse_namespace <- function(text) {
@@ -117,9 +139,7 @@ parse_namespace <- function(text) {
     # Remove named arguments (key = value) -- skip any token containing "="
     # (except quoted strings that happen to contain "=")
     tokens <- tokens[!grepl("^[A-Za-z._][A-Za-z0-9._]*\\s*=", tokens)]
-    # Strip surrounding quotes
-    tokens <- gsub('^["\']|["\']$', "", tokens)
-    tokens <- trimws(tokens)
+    tokens <- trimws(vapply(tokens, .namespace_name, character(1L), USE.NAMES = FALSE))
     tokens[nzchar(tokens)]
   }
 
@@ -244,7 +264,11 @@ build_context <- function(package, version, ref, date, files, read_fn,
   }
 
   ns_fn <- function() {
-    if (is.null(.namespace)) .namespace <<- parse_namespace(read_memo("NAMESPACE"))
+    if (is.null(.namespace)) {
+      # DESCRIPTION is read only when the text is not UTF-8.
+      .namespace <<- parse_namespace(
+        .namespace_text(read_memo("NAMESPACE"), desc_fn()[["Encoding"]]))
+    }
     .namespace
   }
 

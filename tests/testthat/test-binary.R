@@ -109,6 +109,21 @@ test_that("parse_analyzer_records extracts one row per function with honest NA f
   expect_identical(nat$file, "src/helper.c")
 })
 
+test_that("an exported flag and export counts written as null read as NA, never as FALSE or 0", {
+  # 0.5.3 writes them so for a package with a pattern it cannot read.
+  lines <- c(
+    '{"rec":"summary","package":"demo","n_fns_r":3,"export_patterns":1,"n_exports":null,"n_internal":null}',
+    '{"rec":"function","lang":"r","name":"foo","exported":null,"file":"R/foo.R","line":1,"loc":1,"n_params":0,"cyclocomp":1}',
+    '{"rec":"function","lang":"r","name":"bar","exported":true,"file":"R/foo.R","line":2,"loc":1,"n_params":0,"cyclocomp":1}',
+    '{"rec":"function","lang":"r","name":"baz","exported":false,"file":"R/foo.R","line":3,"loc":1,"n_params":0,"cyclocomp":1}')
+  for (parse in list(parse_analyzer_records, .parse_records_per_line)) {
+    parsed <- parse(lines)
+    expect_identical(parsed$functions$exported, c(NA, TRUE, FALSE))
+    expect_identical(parsed$summary[c("export_patterns", "n_exports", "n_internal")],
+                     list(export_patterns = 1L, n_exports = NA, n_internal = NA))
+  }
+})
+
 # ---------------------------------------------------------------------------
 # parse_analyzer_records: edges
 # ---------------------------------------------------------------------------

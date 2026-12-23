@@ -8,9 +8,9 @@
   sub("^gh release download (v[0-9.]+) .*$", "\\1", hits)
 }
 
-test_that("update.yml and test.yml install rpkg-analyzer v0.5.2", {
-  expect_identical(.analyzer_pins("update.yml"), "v0.5.2")
-  expect_identical(.analyzer_pins("test.yml"), "v0.5.2")
+test_that("update.yml and test.yml install rpkg-analyzer v0.5.3", {
+  expect_identical(.analyzer_pins("update.yml"), "v0.5.3")
+  expect_identical(.analyzer_pins("test.yml"), "v0.5.3")
 })
 
 test_that("the pinned build is in ANALYZER_SAME_OUTPUT, so a pin change says what it re-queues", {

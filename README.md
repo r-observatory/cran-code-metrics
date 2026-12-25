@@ -1,10 +1,11 @@
 # cran-code-metrics
 
-This pipeline computes per-version code and quality metrics for CRAN packages
-by cloning each package's `github.com/cran` repository (one commit per CRAN
-release) and analyzing every version. It publishes the results as a SQLite
-database to the `r-observatory/cran-code-metrics` GitHub repository for
-downstream consumers.
+This pipeline computes code and quality metrics for every version of every CRAN
+package, archived packages included, by cloning each package's
+`github.com/cran` repository (one commit per CRAN release) and analyzing every
+version with [rpkg-analyzer](https://github.com/r-observatory/rpkg-analyzer).
+No package code is run. On 2026-12-25 it held 212,446 versions of 34,915
+packages. The results are three SQLite databases, published as a GitHub release.
 
 For each package version it records structural metrics (file counts, lines of
 code by language, compiled-code share), function counts (exported vs internal),
@@ -14,42 +15,155 @@ per release, from `git log --numstat`). Cross-version metrics (release cadence,
 API stability, dependency drift, cold-removal rate, and more) are derived from
 the ordered version series.
 
-## Output
+## Get the data
 
-`cran-code-metrics.db` (published as a dated `metrics-YYYY-MM-DD` release; no
-run uploads to a release once a later day's release exists, and old releases
-are kept; see Retention):
+Each release has three databases, compressed with [zstd](https://facebook.github.io/zstd/):
+
+| Asset | Download | Unpacked | Holds |
+|---|---|---|---|
+| `cran-code-metrics.db.zst` | 515 MB | 2.0 GB | metrics, functions, call graphs, churn |
+| `cran-data-metrics.db.zst` | 190 MB | 1.1 GB | the datasets packages ship |
+| `cran-release-text.db.zst` | 97 MB | 600 MB | DESCRIPTION fields and NEWS of every version |
+
+```sh
+gh release download --repo r-observatory/cran-code-metrics --pattern cran-code-metrics.db.zst
+zstd -d cran-code-metrics.db.zst
+```
+
+```r
+options(timeout = 3600)  # R stops a download after 60 seconds otherwise
+download.file(
+  "https://github.com/r-observatory/cran-code-metrics/releases/latest/download/cran-code-metrics.db.zst",
+  "cran-code-metrics.db.zst", mode = "wb"
+)
+system2("zstd", c("-d", "cran-code-metrics.db.zst"))  # needs the zstd command
+
+library(DBI)
+con <- dbConnect(RSQLite::SQLite(), "cran-code-metrics.db")
+
+# One package, release by release
+dbGetQuery(con, "
+  SELECT version, released, loc_r, n_exports, has_tests
+  FROM cran_code_summary
+  WHERE package = 'jsonlite'
+  ORDER BY released
+")
+
+# Its most complex R functions now
+dbGetQuery(con, "
+  SELECT name, exported, file, line, cyclocomp
+  FROM cran_functions
+  WHERE package = 'jsonlite' AND lang = 'r'
+  ORDER BY cyclocomp DESC
+  LIMIT 10
+")
+dbDisconnect(con)
+```
+
+```python
+import shutil
+import sqlite3
+import urllib.request
+from compression import zstd  # Python 3.14+; on older versions use the zstandard package
+
+urllib.request.urlretrieve(
+    "https://github.com/r-observatory/cran-code-metrics/releases/latest/download/cran-code-metrics.db.zst",
+    "cran-code-metrics.db.zst",
+)
+with zstd.open("cran-code-metrics.db.zst") as src, open("cran-code-metrics.db", "wb") as dst:
+    shutil.copyfileobj(src, dst)
+con = sqlite3.connect("cran-code-metrics.db")
+print(con.execute(
+    "SELECT COUNT(*), COUNT(DISTINCT package) FROM cran_code_summary"
+).fetchone())
+con.close()
+```
+
+For CRAN's data together with the other R Observatory sources, use
+[r-observatory/data](https://github.com/r-observatory/data) or the site,
+[observe.rstats.dev](https://observe.rstats.dev).
+
+## Tables
+
+`cran-code-metrics.db`:
 
 - `cran_code_summary` - one row per package version, with the metric columns and
-  a per-version release date.
-- `cran_code_churn` - added and deleted lines per file per version.
-- `cran_api_history` - exported-symbol additions and removals per version.
+  its release date, `released`. Key `package`, `version`. Lists, such as
+  `authors` and `dep_list`, are JSON text.
+- `cran_api_history` - exported-symbol additions and removals per version, as
+  JSON arrays. Key `package`, `version`.
+- `cran_code_churn` - added and deleted lines, one row per `package`, `version`
+  and `file`.
+- `cran_functions` - one row per function of the latest version, R and compiled.
+- `cran_call_edges` - one row per call from one function to another in the latest
+  version. `graph` says which: `r`, `c`, `fortran`, `rust`, or `native` for calls
+  from R into compiled code.
+- `cran_vignettes` - one row per vignette per version. Key `package`, `version`,
+  `file`; `is_current` marks the newest version's.
 - `cran_description_fields` - the latest analysed version's RdMacros,
   RoxygenNote, SystemRequirements, Language, LazyData, Date and `Config/*`
-  DESCRIPTION fields, each value capped at 16,384 bytes.
+  DESCRIPTION fields, each value capped at 16,384 bytes. Key `package`, `field`.
 - `cran_release_notes` - the NEWS section for the latest analysed version, when
-  the analyzer found one, capped at 16,384 bytes.
+  the analyzer found one, capped at 16,384 bytes. Key `package`.
+- `cran_archived_meta` - the DESCRIPTION of the last version of packages that have
+  been archived. Key `package`.
+- `cran_author_package_span` - the first and last version of a package each author
+  is named in. Key `author_key`, `package`.
 - `cran_version_state` - for each stored version, the tag commit and tree its
   rows were read from, the version and commit before it in that walk, its
   deprecation signals and its `rows_generation`. Pipeline state: the data merger
   does not copy it, and the code manifest counts the summary rows it lacks.
 
-`cran-data-metrics.db` is published in the same release and holds the
-dataset-focused tables.
+`cran-data-metrics.db`:
 
-`cran-release-text.db` is published in the same release and keeps the text
-history: every DESCRIPTION field (`cran_description_history`) and NEWS section
-(`cran_release_notes_history`) of every analysed version, with
-`cran_release_text_versions` recording which versions were read. A run takes it
-from the newest release that carries it and starts it empty only when no
-release ever has.
+- `cran_datasets` - one row per dataset a package ships. Key `package`, `name`.
+- `cran_dataset_versions` - which content a dataset had in each version. Key
+  `package`, `name`, `version`; `content_id` leads to the next table.
+- `cran_dataset_contents` - one row per distinct content, with its shape, columns
+  and value summaries. Key `content_id`.
 
-Each dated release carries `code-manifest.json`, `data-manifest.json` and
-`text-manifest.json`. A separate `run-status.json`, written alongside but not
-published, carries the `changed` and `bootstrap_complete` flags that drive the
-shard loop.
+`cran-release-text.db` keeps the text history, every version and nothing cut:
 
-The databases are published zstd-compressed, as `cran-code-metrics.db.zst`, `cran-data-metrics.db.zst` and `cran-release-text.db.zst`, and `zstd -d cran-code-metrics.db.zst` gives back the SQLite file. A release carries one form of each database, and releases from before the switch carry the plain `.db` files. A manifest describes the SQLite file (`db_filename`, `db_bytes`, `db_sha256`) and the asset that carries it (`asset_filename`, `asset_bytes`, `asset_sha256`). Setting `PUBLISH_FORM=plain` for the workflow publishes the plain files again.
+- `cran_description_history` - every DESCRIPTION field. Key `package`, `version`,
+  `field`.
+- `cran_release_notes_history` - every NEWS section found. Key `package`,
+  `version`.
+- `cran_release_text_versions` - which versions were read. Key `package`,
+  `version`.
+
+A run takes this last database from the newest release that carries it and starts
+it empty only when no release ever has.
+
+## What to know before you use it
+
+- `cran_functions` and `cran_call_edges` have the latest version of each package
+  only. An older version's functions are in the dated release from when it was the
+  latest.
+- `cran_code_summary` has archived packages and every old version. For CRAN as it
+  is now, join on the package and version in the `packages` table of
+  [cran-feed](https://github.com/r-observatory/cran-feed).
+- Every figure comes from reading the source, so calls made while a package runs are
+  not in the call graph. NULL means there is no figure, which is not zero.
+- `undocumented_params_rate` is too high for many packages in every row written so far
+  (`analyzer_version` up to 0.5.3). The analyzer's README says why; the fix is not
+  released yet.
+- `confidence` in `cran_dataset_versions` is `exact`, `degraded` or `unmeasured`. An
+  unmeasured dataset has no `content_id`.
+- What the metrics mean is in the
+  [analyzer's README](https://github.com/r-observatory/rpkg-analyzer#readme).
+
+## Updates
+
+A run starts every day at 04:00, 10:00 and 16:00 UTC. The day's first run makes the
+release `metrics-YYYY-MM-DD`, and later ones replace its files. No run uploads to a
+release once a later day's release exists, and old releases are kept (see
+Retention). To see how fresh the data is, read `generated_at` in
+[code-manifest.json](https://github.com/r-observatory/cran-code-metrics/releases/latest/download/code-manifest.json).
+A new version is here once `github.com/cran` has it.
+
+Each release carries `code-manifest.json`, `data-manifest.json` and `text-manifest.json`, one per database, with its rows per table. A manifest describes the SQLite file (`db_filename`, `db_bytes`, `db_sha256`) and the asset that carries it (`asset_filename`, `asset_bytes`, `asset_sha256`). Assets named `swap-prev-` are the copies a later run of the day replaced; leave them alone.
+
+A release carries one form of each database, and releases from before the switch to zstd carry the plain `.db` files. Setting `PUBLISH_FORM=plain` for the workflow publishes the plain files again. A separate `run-status.json`, written alongside but not published, carries the `changed` and `bootstrap_complete` flags that drive the shard loop.
 
 ## Retired columns
 
@@ -73,7 +187,7 @@ several runs: each shard is published so progress survives a restart, and the
 workflow keeps starting shards until the catalog is complete or a time budget
 is reached. Set `GITHUB_TOKEN` so git fetches are authenticated.
 
-The tests run from the repository root and need R with RSQLite, DBI, jsonlite, digest, testthat and withr, plus bash, jq, zstd, git and sqlite3 on PATH. The release tests in `test-publish.R` skip without bash or jq, and those that read or write a `.zst` skip without zstd. Point `RPKG_ANALYZER_BIN` at an rpkg-analyzer binary (the workflows pin v0.5.2) to run the tests that need a real analyzer; without one they skip. A few tests skip when `rpkg-analyzer` is on PATH, so name the binary through the variable rather than PATH.
+The tests run from the repository root and need R with RSQLite, DBI, jsonlite, digest, testthat and withr, plus bash, jq, zstd, git and sqlite3 on PATH. The release tests in `test-publish.R` skip without bash or jq, and those that read or write a `.zst` skip without zstd. Point `RPKG_ANALYZER_BIN` at an rpkg-analyzer binary (the workflows pin v0.5.3) to run the tests that need a real analyzer; without one they skip. A few tests skip when `rpkg-analyzer` is on PATH, so name the binary through the variable rather than PATH.
 
 `test-record-memo.R` also runs the builds that `RPA_TEST_BIN_040` and `RPA_TEST_BIN_050` name. `test-record-parse-corpus.R` holds the record parse and the dataset memo to the per-line parser over whole corpora of analyzer output when `RPA_PARSE_CORPUS_050` and `RPA_PARSE_CORPUS_040` name them as absolute paths: every `*.ndjson` or `*.ndjson.gz` file below, where the files under `mv/<package>/` are one package's versions in name order. With `RPA_PARSE_CORPUS_REPORT` set it appends one line per corpus, the label, the files read and the files found identical, separated by tabs.
 

@@ -242,10 +242,6 @@ Still deleted: drafts of `metrics-` releases from earlier days, `swap-prev-` and
 
 Per-function and call-graph detail (`cran_functions`, `cran_call_edges`) covers each package's latest version only, so an older version's detail lives only in the dated releases published while it was the latest. The per-version summaries are in the newest release. `KEEP=all` stays until a retention rule for these metrics releases is approved on its own.
 
-## License
-
-The packages analyzed come from [CRAN](https://cran.r-project.org/), each under its own license. This repository is proprietary. Copyright (c) 2026 HJJB, LLC. All rights reserved; see [LICENSE](LICENSE).
-
 ## Feedback
 
 Found a bug, a wrong number, or a missing package? Report it at [r-observatory/feedback](https://github.com/r-observatory/feedback/issues/new/choose). All feedback about R Observatory, the site, the data, and the pipelines, is tracked in one place.

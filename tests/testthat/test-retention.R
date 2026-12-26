@@ -161,14 +161,34 @@ test_that("the floor is the more permissive of the ratio and the row allowance",
 
 test_that("detail tables tolerate 2 percent and refuse 5", {
   prev <- .code_manifest_0814()
-  mk <- function(frac) {
-    cur <- prev
-    cur$tables$cran_call_edges <- as.integer(prev$tables$cran_call_edges * frac)
-    cur
+  prev$tables$cran_external_calls <- 3094457L
+  for (table in c("cran_functions", "cran_call_edges", "cran_external_calls")) {
+    mk <- function(frac) {
+      cur <- prev
+      cur$tables[[table]] <- as.integer(prev$tables[[table]] * frac)
+      cur
+    }
+    expect_identical(retention_violations("code", mk(0.985), prev), character(0L), info = table)
+    v <- retention_violations("code", mk(0.95), prev)
+    expect_length(v, 1L)
+    expect_match(v, table, fixed = TRUE)
   }
-  expect_identical(retention_violations("code", mk(0.985), prev), character(0L))
-  expect_true(any(grepl("cran_call_edges", retention_violations("code", mk(0.95), prev),
-                        fixed = TRUE)))
+})
+
+test_that("the table of calls may start from nothing and fill shard by shard, and then not be lost", {
+  # The release before the first run that writes it does not count it.
+  before <- .code_manifest_0814()
+  first <- before
+  first$tables$cran_external_calls <- 35000L
+  expect_identical(retention_violations("code", first, before), character(0L))
+  second <- first
+  second$tables$cran_external_calls <- 70000L
+  expect_identical(retention_violations("code", second, first), character(0L))
+  expect_match(retention_violations("code", first, second), "cran_external_calls", fixed = TRUE)
+  # A run that lost the table counts 0 rows.
+  lost <- second
+  lost$tables$cran_external_calls <- 0L
+  expect_match(retention_violations("code", lost, second), "cran_external_calls", fixed = TRUE)
 })
 
 test_that("db_bytes refuses a shrunken file even when the counts look plausible", {

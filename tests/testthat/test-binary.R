@@ -142,6 +142,30 @@ test_that("parse_analyzer_records extracts one row per call edge across graphs",
   expect_identical(r_edge$to, "bar")
 })
 
+# ---------------------------------------------------------------------------
+# parse_analyzer_records: calls to other packages
+# ---------------------------------------------------------------------------
+
+test_that("an external_call record gives one row for each function it counts", {
+  lines <- c(
+    '{"rec":"summary","package":"demo"}',
+    '{"rec":"external_call","package":"dplyr","calls":7,"functions":{"%>%":3,"mutate":4}}',
+    '{"rec":"external_call","package":"methods","calls":1,"functions":{"slot<-":1}}',
+    paste0('{"rec":"external_call","package":null,"calls":4,"functions":{"caf\\u00e9":1,"head":3},',
+           '"reasons":{"may_be_masked":3,"not_found":1},"could_be":{"head":"utils"}}'))
+  want <- data.frame(
+    called_package = c("dplyr", "dplyr", "methods", NA, NA),
+    `function`     = c("%>%", "mutate", "slot<-", "caf\u00e9", "head"),
+    calls          = c(3L, 4L, 1L, 1L, 3L),
+    check.names = FALSE, stringsAsFactors = FALSE)
+  # The package is not known: that is NULL, and never the text "NA" or "".
+  for (parse in list(parse_analyzer_records, .parse_records_per_line)) {
+    expect_identical(parse(lines)$external_calls, want)
+    none <- parse('{"rec":"external_call","package":"x","calls":0,"functions":{}}')$external_calls
+    expect_identical(none, want[0L, ])
+  }
+})
+
 test_that("parse_analyzer_records returns zero-row detail frames on an empty stream", {
   parsed <- parse_analyzer_records(character(0L))
   expect_null(parsed$summary)
@@ -153,6 +177,9 @@ test_that("parse_analyzer_records returns zero-row detail frames on an empty str
     c("lang", "name", "exported", "file", "line", "loc", "n_params", "cyclocomp")
   )
   expect_identical(names(parsed$edges), c("graph", "from", "to"))
+  expect_identical(lapply(parsed$external_calls, typeof),
+                   list(called_package = "character", `function` = "character", calls = "integer"))
+  expect_identical(nrow(parsed$external_calls), 0L)
 })
 
 test_that("parse_analyzer_records raises analyzer_parse_incomplete for a line that does not parse", {

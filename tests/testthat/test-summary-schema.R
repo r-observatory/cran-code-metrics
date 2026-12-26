@@ -134,6 +134,40 @@ test_that("a 0.5.0 shard that carries none of the new columns still gets them al
   expect_identical(.ss_types(exported)[names(.SUMMARY_050_COLS)], .SUMMARY_050_COLS)
 })
 
+test_that("0.5.4 adds its 24 counts to the table of an older build, whose rows have none", {
+  bare <- function(pkg) data.frame(package = pkg, version = "1.0", loc_r = 10L,
+                                   stringsAsFactors = FALSE)
+  con <- open_or_init_db(withr::local_tempfile(fileext = ".db"))
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  .ss_upsert(con, bare("old"), "0.5.3")
+  expect_false(any(names(.SUMMARY_054_COLS) %in% names(.ss_types(con))))
+
+  new <- bare("new")
+  # A count the analyzer could not make, in every package of the shard.
+  new$n_shiny_apps <- NA
+  new$n_bare_t_f <- 3
+  .ss_upsert(con, new, "0.5.4")
+  types <- .ss_types(con)
+  expect_length(.SUMMARY_054_COLS, 24L)
+  expect_identical(types[names(.SUMMARY_054_COLS)], .SUMMARY_054_COLS)
+  expect_identical(types[names(.SUMMARY_050_COLS)], .SUMMARY_050_COLS)
+  rows <- DBI::dbGetQuery(con, sprintf('SELECT * FROM "%s" ORDER BY package DESC', SUMMARY_TABLE))
+  expect_true(all(is.na(rows[1L, names(.SUMMARY_054_COLS)])))
+  expect_identical(rows$n_bare_t_f, c(NA, 3L))
+})
+
+test_that("the counts declared for 0.5.4 are in the summary the analyzer writes", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")), "RPKG_ANALYZER_BIN is not set")
+  dir <- withr::local_tempdir()
+  dir.create(file.path(dir, "R"))
+  writeLines(c("Package: p", "Version: 1.0"), file.path(dir, "DESCRIPTION"))
+  writeLines("f <- function(x) if (x == NA) T else stats::sd(x)", file.path(dir, "R", "f.S"))
+  got <- analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND)
+  expect_identical(setdiff(names(.SUMMARY_054_COLS), names(got)), character(0L))
+  expect_identical(unlist(got[c("n_equals_na", "n_bare_t_f", "n_external_calls", "n_shiny_apps")]),
+                   c(n_equals_na = 1L, n_bare_t_f = 1L, n_external_calls = 1L, n_shiny_apps = 0L))
+})
+
 .ss_retired_shard <- function(with_retired, pkg = "prova") {
   df <- data.frame(package = pkg, version = "2.3.0",
                    url = "https://example.org/prova", stringsAsFactors = FALSE)

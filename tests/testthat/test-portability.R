@@ -492,9 +492,12 @@ test_that("a package written in lowercase .r is seen by every metric group", {
   expect_false(is.na(m$test_to_code_ratio))
 })
 
-test_that("R_SOURCE_RE takes .R and .r and nothing else under R/", {
-  files <- c("R/a.R", "R/b.r", "R/sysdata.rda", "R/notes.md", "man/a.Rd", "README.Rmd")
-  expect_setequal(grep(R_SOURCE_RE, files, value = TRUE), c("R/a.R", "R/b.r"))
+test_that("R_SOURCE_RE takes the files R reads as code and nothing else under R/", {
+  code <- c("R/a.R", "R/b.r", "R/c.S", "R/d.s", "R/e.q", "R/0.R", "R/unix/f.R", "R/windows/g.r",
+            "R/a.b.R")
+  other <- c("R/sysdata.rda", "R/notes.md", "R/h.Q", "R/i.Rd", "R/.hidden.R", "R/_j.R", "R/old/k.R",
+             "R/unix/old/l.R", "man/a.Rd", "README.Rmd", "inst/R/m.R", "src/n.s")
+  expect_identical(grep(R_SOURCE_RE, c(code, other), value = TRUE), code)
 })
 
 # ---------------------------------------------------------------------------

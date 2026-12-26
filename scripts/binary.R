@@ -3,7 +3,8 @@
 # The binary is a pure function of one extracted package source directory: it
 # emits newline-delimited JSON. The first record is the per-version summary;
 # subsequent records describe dependencies, exports, per-function detail
-# (rec=="function") and per-call-edge detail (rec=="call_edge"). It reproduces
+# (rec=="function"), per-call-edge detail (rec=="call_edge") and the calls to
+# other packages (rec=="external_call"). It reproduces
 # the R metric groups' output and adds many static metrics, so it replaces the
 # build_context + analyze_version computation for a single version.
 #
@@ -278,6 +279,18 @@ analyzer_at_least <- function(v, min) {
   iconv(rawToChar(b), from = "UTF-8", to = "UTF-8", sub = "byte")
 }
 
+# The calls to other packages: one row for each function each record names, in
+# the order of the records. A null package is one the analyzer could not tell.
+.external_call_rows <- function(recs) {
+  functions <- lapply(recs, `[[`, "functions")
+  data.frame(
+    called_package = rep(vapply(recs, .rec_chr, character(1L), key = "package"),
+                         lengths(functions)),
+    `function` = as.character(unlist(lapply(functions, names))),
+    calls = as.integer(unlist(functions, use.names = FALSE)),
+    check.names = FALSE, stringsAsFactors = FALSE)
+}
+
 # The parser that reads one line at a time: the fallback that counts and names
 # a line that does not parse, and the result parse_analyzer_records must equal.
 .parse_records_per_line <- function(lines) {
@@ -286,6 +299,7 @@ analyzer_at_least <- function(v, min) {
              file = character(0L), line = integer(0L), loc = integer(0L),
              n_params = integer(0L), cyclocomp = integer(0L))
   eg <- list(graph = character(0L), from = character(0L), to = character(0L))
+  ex_recs <- list()
   ds_recs <- list()
   dcf <- NULL
   notes <- NULL
@@ -327,6 +341,8 @@ analyzer_at_least <- function(v, min) {
       eg$graph <- c(eg$graph, .rec_chr(parsed, "graph"))
       eg$from  <- c(eg$from,  .rec_chr(parsed, "from"))
       eg$to    <- c(eg$to,    .rec_chr(parsed, "to"))
+    } else if (identical(rec, "external_call")) {
+      ex_recs[[length(ex_recs) + 1L]] <- parsed
     } else if (identical(rec, "dataset")) {
       ds_recs[[length(ds_recs) + 1L]] <- parsed
     } else if (identical(rec, "dcf")) {
@@ -363,6 +379,7 @@ analyzer_at_least <- function(v, min) {
     summary   = if (is.null(summ)) NULL else .flatten_summary(summ),
     functions = functions,
     edges     = edges,
+    external_calls = .external_call_rows(ex_recs),
     datasets  = .datasets_frame(ds_recs),
     dcf       = dcf,
     release_notes = notes
@@ -514,6 +531,8 @@ analyzer_at_least <- function(v, min) {
 #'                    (c/cpp/rust/fortran) carry NA for exported/n_params/
 #'                    cyclocomp, which R functions populate.
 #'   - "call_edge" -> one row in the edges frame.
+#'   - "external_call" -> one row in the external calls frame for each function
+#'                    the record names. Its `reasons` and `could_be` are not kept.
 #'   - "dataset"   -> one row in the datasets frame.
 #'   - "dcf"       -> the first such record, as a named character vector.
 #'   - "release_notes" -> the first such record, as a list.
@@ -535,6 +554,8 @@ analyzer_at_least <- function(v, min) {
 #'   $functions data.frame(lang, name, exported, file, line, loc, n_params,
 #'              cyclocomp); zero rows when the stream has no function records.
 #'   $edges     data.frame(graph, from, to); zero rows when none present.
+#'   $external_calls data.frame(called_package, function, calls); called_package
+#'              is NA where the analyzer does not know whose function it is.
 #'   $datasets  data.frame of dataset records.
 #'   $dcf       DESCRIPTION fields; character(0) for an empty record, NULL for none.
 #'   $release_notes the release_notes record, or NULL.
@@ -570,6 +591,7 @@ parse_analyzer_records <- function(lines, memo = NULL) {
   }
   fns <- parsed[kinds %in% "function"]
   egs <- parsed[kinds %in% "call_edge"]
+  exs <- parsed[kinds %in% "external_call"]
   ds  <- lapply(parsed[kinds %in% "dataset"], function(p) {
     if (inherits(p, "dataset_flat")) p else .dataset_flat(p)
   })
@@ -604,6 +626,7 @@ parse_analyzer_records <- function(lines, memo = NULL) {
     summary   = if (is.null(summ)) NULL else .flatten_summary(summ),
     functions = functions,
     edges     = edges,
+    external_calls = .external_call_rows(exs),
     datasets  = .datasets_frame_flat(ds),
     dcf       = dcf,
     release_notes = first("release_notes")
@@ -712,6 +735,7 @@ analyze_with_binary <- function(dir, kind = ANALYZER_INPUT_KIND, memo = NULL,
   metrics <- parsed$summary
   attr(metrics, "functions") <- parsed$functions
   attr(metrics, "edges")     <- parsed$edges
+  attr(metrics, "external_calls") <- parsed$external_calls
   attr(metrics, "datasets")  <- parsed$datasets
   attr(metrics, "dcf")       <- parsed$dcf
   attr(metrics, "release_notes") <- parsed$release_notes

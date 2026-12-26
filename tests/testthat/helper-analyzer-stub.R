@@ -26,7 +26,8 @@
 #' @param stats When TRUE, each read appends a statistics line to the file
 #'   RPKG_ANALYZER_STATS names, as a 0.5.1 build does.
 #' @param detail When TRUE, each read also emits one function record, one call
-#'   edge and a DESCRIPTION record carrying RoxygenNote.
+#'   edge and a DESCRIPTION record carrying RoxygenNote. From build 0.5.4 on it
+#'   emits the calls to one other package too, and their count in the summary.
 #' @param content_by_version When TRUE, the dataset's content_fp names the
 #'   version read, so each version links to a content of its own.
 #' @param patterns When TRUE, each summary counts the exportPattern() lines of
@@ -47,6 +48,8 @@
     kind <- paste0(kind, sprintf(',\\"%s\\":null', c("n_exports", "n_internal", "n_fns_r_exported",
                                                    "n_fns_r_not_exported")), collapse = "")
   }
+  external <- isTRUE(detail) && analyzer_at_least(version, "0.5.4")
+  if (external) kind <- paste0(kind, ',\\"n_external_calls\\":2')
   stats_line <- if (isTRUE(stats)) {
     sprintf(paste0("  if [ -n \"${RPKG_ANALYZER_STATS:-}\" ]; then ",
                    "echo '{\"build\":\"%s\",\"ms\":1}' >> \"$RPKG_ANALYZER_STATS\"; fi"),
@@ -58,6 +61,10 @@
              ',\\"file\\":\\"R/code.R\\",\\"line\\":1,\\"loc\\":1,',
              '\\"n_params\\":0,\\"cyclocomp\\":1}"'),
       '  echo "{\\"rec\\":\\"call_edge\\",\\"graph\\":\\"R\\",\\"from\\":\\"f\\",\\"to\\":\\"g\\"}"',
+      if (external) {
+        paste0('  echo "{\\"rec\\":\\"external_call\\",\\"package\\":\\"stats\\",\\"calls\\":2,',
+               '\\"functions\\":{\\"sd\\":2}}"')
+      },
       '  echo "{\\"rec\\":\\"dcf\\",\\"RoxygenNote\\":\\"7.3.2\\"}"')
   }
   read_branch <- if (length(reads) > 0L) {

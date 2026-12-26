@@ -100,7 +100,7 @@ analyze_version <- function(ctx) {
 
 #' Detect deprecation signals in R source files of a package version.
 #'
-#' Scans all R/*.R files for:
+#' Scans the files R reads as code (R_SOURCE_RE) for:
 #'   .Deprecated("sym") / .Defunct("sym")  -- extracts the first quoted argument
 #'   lifecycle::deprecate_warn/soft/stop   -- marks uses_lifecycle TRUE and
 #'                                            extracts the "what" symbol
@@ -113,7 +113,7 @@ analyze_version <- function(ctx) {
 #'   $symbols      character vector of symbol names in deprecation calls
 #'   $uses_lifecycle logical; TRUE when any lifecycle:: deprecation is found
 deprecation_signals <- function(ctx) {
-  r_files        <- ctx$find("^R/.*\\.[Rr]$")
+  r_files        <- ctx$find(R_SOURCE_RE)
   symbols        <- character(0L)
   uses_lifecycle <- FALSE
 
@@ -657,6 +657,14 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
   )
 }
 
+.empty_external_calls_df <- function() {
+  data.frame(
+    package = character(0L), version = character(0L),
+    called_package = character(0L), `function` = character(0L), calls = integer(0L),
+    check.names = FALSE, stringsAsFactors = FALSE
+  )
+}
+
 # Zero-row dataset frame. Column order matches the stamped dataset rows (and the
 # order emitted by parse_analyzer_records' dataset frame) so rbind binds cleanly.
 .empty_datasets_df <- function() {
@@ -790,7 +798,7 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
       else if (is.na(s) || is.na(ss$commit_sha[[s]])) "unrecorded"
       else if (!same(ss$commit_sha[[s]], versions_df$commit[[i]])) "moved"
       else if (!is.na(ss$tree_sha[[s]]) && !is.na(trees[[i]]) && ss$tree_sha[[s]] != trees[[i]]) "tree"
-      else if (!isTRUE(build %in% prior$class) || isTRUE(st$reread[[k]])) "class"
+      else if (!isTRUE(build %in% prior$class)) "class"
       else if (gen != as.integer(generation)) "generation"
       else if (isTRUE(as.logical(st$n_fns_r_null[[k]]))) "metrics"
       else if (is.na(st$detail_scanned[[k]]) && (detail_all_rows || newest)) "detail"
@@ -874,11 +882,12 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
 #'             file, line, loc, n_params, cyclocomp), latest version only
 #'   $edges    per-call-edge detail (package, version, graph, from, to),
 #'             latest version only
+#'   $external_calls calls to other packages (package, version, called_package,
+#'             function, calls), latest version only
 #'
-#' Per-function and per-call-edge detail is emitted only by the analyzer binary
-#' and only for the package's latest version (the last row of versions_df, which
-#' is ordered oldest-first). Non-latest versions and the binary-less R fallback
-#' contribute zero detail rows.
+#' This detail is emitted only by the analyzer binary and only for the package's
+#' latest version (the last row of versions_df, which is ordered oldest-first).
+#' Non-latest versions and the binary-less R fallback contribute zero detail rows.
 #'
 #' @param repo_dir  Path to the cloned git repository.
 #' @param package   Package name string.
@@ -891,9 +900,9 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
 #'   reads only the versions .read_plan() names; NULL reads every version.
 #' @param refs      Tags add_transit_versions() put on commits HEAD does not
 #'   reach, so their churn is read with the rest.
-#' @return Named list: $summary, $churn, $api, $functions, $edges, $datasets,
-#'   $vignettes, $text (DESCRIPTION and release-notes rows from
-#'   .release_text_collect()), $binary_versions: the versions whose metrics
+#' @return Named list: $summary, $churn, $api, $functions, $edges,
+#'   $external_calls, $datasets, $vignettes, $text (DESCRIPTION and
+#'   release-notes rows from .release_text_collect()), $binary_versions: the versions whose metrics
 #'   the analyzer binary produced, as opposed to the pure-R fallback, and
 #'   $state. With a prior, also $skip: the plan, the newest version and
 #'   whether it was read, its dataset marker, whether the package is unchanged
@@ -918,6 +927,7 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
   api_rows           <- vector("list", nrow(versions_df))
   functions_rows     <- vector("list", nrow(versions_df))
   edges_rows         <- vector("list", nrow(versions_df))
+  external_calls_rows <- vector("list", nrow(versions_df))
   datasets_rows      <- vector("list", nrow(versions_df))
   vignettes_rows     <- vector("list", nrow(versions_df))
   text_rows          <- vector("list", nrow(versions_df))
@@ -992,6 +1002,7 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
       }), .CROSS_VERSION_INPUTS)
       functions_rows[[i]] <- .empty_functions_df()
       edges_rows[[i]]     <- .empty_edges_df()
+      external_calls_rows[[i]] <- .empty_external_calls_df()
       datasets_rows[[i]]  <- .empty_datasets_df()
       vignettes_rows[[i]] <- .empty_vignettes_rows()
       datasets_read[[i]]  <- isTRUE(as.logical(st$datasets_scanned))
@@ -1087,10 +1098,11 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
         metrics[["analyzer_version"]] <- rpkg_analyzer_version()
       }
 
-      # Capture per-function / per-call-edge detail before metrics is mutated.
+      # Capture the per-function and per-call detail before metrics is mutated.
       # Present only when the analyzer binary ran; NULL under the R fallback.
       detail_fns <- attr(metrics, "functions")
       detail_eg  <- attr(metrics, "edges")
+      detail_ex  <- attr(metrics, "external_calls")
       detail_ds  <- attr(metrics, "datasets")
       text_row   <- if (binary_ran) {
         .release_text_rows(package, v, attr(metrics, "dcf"),
@@ -1163,6 +1175,13 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
         .empty_edges_df()
       }
 
+      external_calls_row <- if (is_latest && !is.null(detail_ex) &&
+                                nrow(detail_ex) > 0L) {
+        cbind(package = package, version = v, detail_ex, stringsAsFactors = FALSE)
+      } else {
+        .empty_external_calls_df()
+      }
+
       # Datasets are kept for every version so the content fingerprint can reveal
       # when a dataset's data changed between releases; storage stays small
       # because the heavy profile is content-addressed and deduped downstream.
@@ -1190,6 +1209,7 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
 
       list(safe_metrics = safe_metrics, api_row = api_row, prev_exports = curr_exports,
            dep_sig = dep_sig, functions_row = functions_row, edges_row = edges_row,
+           external_calls_row = external_calls_row,
            datasets_row = datasets_row, vignettes_row = vignettes_row,
            text_row = text_row,
            datasets_read = !is.null(detail_ds), from_binary = binary_ran)
@@ -1200,6 +1220,7 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
     api_rows[[i]]           <- iter$api_row
     functions_rows[[i]]     <- iter$functions_row
     edges_rows[[i]]         <- iter$edges_row
+    external_calls_rows[[i]] <- iter$external_calls_row
     datasets_rows[[i]]      <- iter$datasets_row
     vignettes_rows[[i]]     <- iter$vignettes_row
     text_rows[i]            <- list(iter$text_row)
@@ -1271,6 +1292,12 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
     .empty_edges_df()
   }
 
+  external_calls_df <- if (length(external_calls_rows) > 0L) {
+    do.call(rbind, external_calls_rows)
+  } else {
+    .empty_external_calls_df()
+  }
+
   datasets_df <- .rbind_datasets(datasets_rows) %||% .empty_datasets_df()
 
   vignettes_df <- if (length(vignettes_rows) > 0L) {
@@ -1297,6 +1324,7 @@ analyze_package <- function(repo_dir, package, stamped = character(0L),
     api       = api_df,
     functions = functions_df,
     edges     = edges_df,
+    external_calls = external_calls_df,
     datasets  = datasets_df,
     vignettes = vignettes_df,
     # DESCRIPTION and release-notes text from the versions the analyzer read.

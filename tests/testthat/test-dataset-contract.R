@@ -71,8 +71,8 @@
   # declared, shipped, and NULL for every package in the archive. A ts carries
   # its observations per unit of time in a `frequency` attribute, which the
   # reader emits under the name ts_frequency, so nothing ever fills this.
-  # Removing a column is a separate exercise from noticing it, because the
-  # pipelines only ever ALTER ADD and the published data has readers.
+  # It stays declared, and so do the two above: .dataset_profile_fp() reads the
+  # whole list, so taking a name off it moves the key of every stored profile.
   "frequency"
 )
 

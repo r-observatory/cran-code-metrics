@@ -36,36 +36,11 @@ WORK_DIR           <- "work"
 MAX_ANALYZER_READ_ATTEMPTS <- 2L
 
 # Builds whose output the pinned build reproduces record for record, as the
-# analyzer gate report quoted in the pin PR shows, but for the rows
-# ANALYZER_REREAD names. A build not listed stands alone, so leaving one out
-# costs a rescan and never skips one.
-ANALYZER_SAME_OUTPUT <- c("0.5.0", "0.5.1", "0.5.2", "0.5.3")
-
-# Rows of those builds that are read again all the same. A row that one of
-# `builds` wrote is read again when any of these holds:
-#
-# - `column` is above 0. 0.5.3 counts a function as exported when an
-#   exportPattern() in the NAMESPACE matches its name, and the builds before it
-#   did not. export_patterns is the number of patterns.
-# - ANALYZER_REREAD_FILE lists its package. 0.5.3 also reads names in quotes or
-#   backticks, and a NAMESPACE that is not UTF-8. No column shows either, so the
-#   packages were found by reading the NAMESPACE of every version.
-# - It was written on or after `since`, the day that list was made. A version
-#   that came out later may need to be on it.
-#
-# Every other row is the same. A row with no count or no day is read again too,
-# since it may be one of these. All of this happens once, because the row
-# written in its place names the new build.
-#
-# The rule rests while one of `builds` is running: that build would write the
-# same row again, and the package would never leave the queue. A build after
-# 0.5.3 that changes nothing needs only its place in the list above. For one
-# that changes other rows, replace this rule only when no row it names is left,
-# and otherwise keep both conditions: a row it no longer names counts as
-# current. NULL means there is no rule.
-ANALYZER_REREAD <- list(builds = c("0.5.0", "0.5.1", "0.5.2"), column = "export_patterns",
-                        since = "2026-12-22")
-ANALYZER_REREAD_FILE <- file.path("scripts", "analyzer-reread-packages.txt")
+# analyzer gate report quoted in the pin PR shows. A build not listed stands
+# alone, so leaving one out costs a rescan and never skips one. 0.5.5 stands
+# alone: beside 0.5.3 it has more columns and a record, and other figures in columns
+# there were.
+ANALYZER_SAME_OUTPUT <- "0.5.5"
 
 # Timeouts, crashes and git timeouts a package may take under one analyzer
 # build and one WORKER_TIMEOUT before it is parked. A timeout costs a worker
@@ -276,12 +251,15 @@ VIGNETTE_SOURCE_RE <- "^vignettes/.*\\.([Rr](md|nw|html|rst|tex)|qmd|md)$"
 # computed against a file that was never found.
 README_SOURCES <- c("README.md", "README.Rmd", "README.qmd", "README.markdown")
 
-# R source files under R/. One definition, because there were four: security and
-# health matched .R only, functions matched .R and .r, and tests matched every
-# file under R/ whatever its extension. A package using the lowercase .r that R
-# has always accepted had its functions counted and was then skipped by every
-# security and health metric, silently, with the row still looking populated.
-R_SOURCE_RE <- "^R/.*\\.[Rr]$"
+# The package's R code: the files R reads, and the analyzer with it. They are in
+# R/, R/unix and R/windows (R's own packages once had R/mac and R/aqua too), begin
+# with a letter or digit, and end in one of five ways. One definition, because
+# there were four: security and health matched .R only, functions matched .R and
+# .r, and tests matched every file under R/ whatever its extension. A package
+# using the lowercase .r that R has always accepted had its functions counted and
+# was then skipped by every security and health metric, silently, with the row
+# still looking populated.
+R_SOURCE_RE <- "^R/((unix|windows|mac|aqua)/)?[A-Za-z0-9][^/]*\\.[RrSsq]$"
 
 # CRAN rows describe the release tarball, so the analyzer reads it as a release.
 ANALYZER_INPUT_KIND <- "release"
@@ -295,7 +273,7 @@ VERSION_STATE_TABLE <- "cran_version_state"
 
 # A pull request that changes the rows R writes for one version bumps this and
 # regenerates tests/testthat/fixtures/rows-golden.json.
-ROWS_GENERATION <- 1L
+ROWS_GENERATION <- 2L
 
 # Read only the stored versions whose rows are not current, unless VERSION_SKIP is
 # 0, false, off or no, in any case. Any other value, empty included, leaves it on.

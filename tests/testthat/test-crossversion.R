@@ -455,6 +455,14 @@ test_that("deprecation_signals detects .Deprecated and .Defunct symbols", {
   expect_false(sig$uses_lifecycle)
 })
 
+test_that("deprecation_signals reads every file R reads as code, and no other", {
+  map <- lapply(c("R/a.R" = "a", "R/b.r" = "b", "R/c.S" = "c", "R/d.s" = "d", "R/e.q" = "e",
+                  "R/unix/f.R" = "f", "R/old/g.R" = "g", "R/h.txt" = "h"),
+                function(sym) sprintf(".Deprecated(\"%s\")\n", sym))
+  ctx <- build_context("p", "1.0", "1.0", "2024-01-01", names(map), function(p) map[[p]] %||% "")
+  expect_setequal(deprecation_signals(ctx)$symbols, c("a", "b", "c", "d", "e", "f"))
+})
+
 test_that("deprecation_signals detects lifecycle calls and extracts what symbol", {
   file_map <- list(
     "R/dep.R" = 'f <- function() { lifecycle::deprecate_warn("1.0.0", "f()"); }\n'

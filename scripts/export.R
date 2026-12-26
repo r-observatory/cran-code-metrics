@@ -1663,11 +1663,31 @@ db_analyzed_state <- function(con) {
   build_ignored = "TEXT", build_ignore_bad_lines = "INTEGER"
 )
 
-#' Coerce each declared 0.5.0 column in a shard frame to its declared class.
+# Every summary column rpkg-analyzer 0.5.4 adds, all of them counts: the calls to
+# other packages, code patterns, and what a package ships besides functions.
+.SUMMARY_054_COLS <- c(
+  n_external_packages_called = "INTEGER", n_external_calls = "INTEGER",
+  n_external_calls_unknown = "INTEGER",
+  n_bare_t_f = "INTEGER", n_one_to_length = "INTEGER", n_library_in_function = "INTEGER",
+  n_equals_na = "INTEGER", n_class_equals = "INTEGER", n_vector_op_in_condition = "INTEGER",
+  n_absolute_paths = "INTEGER", n_download_without_mode = "INTEGER", n_eval_parse = "INTEGER",
+  n_shell_paste = "INTEGER", n_setenv = "INTEGER", n_internal_function = "INTEGER",
+  n_shiny_apps = "INTEGER", n_htmlwidgets = "INTEGER", n_rmarkdown_templates = "INTEGER",
+  n_quarto_extensions = "INTEGER", n_rstudio_addins = "INTEGER", n_stan_files = "INTEGER",
+  n_java_files = "INTEGER", n_python_files = "INTEGER", n_exec_scripts = "INTEGER"
+)
+
+# The declared columns the running analyzer writes, with their SQLite types.
+.declared_summary_cols <- function(analyzer_version) {
+  c(if (analyzer_at_least(analyzer_version, "0.5.0")) .SUMMARY_050_COLS,
+    if (analyzer_at_least(analyzer_version, "0.5.4")) .SUMMARY_054_COLS)
+}
+
+#' Coerce each declared column in a shard frame to its declared class.
 .apply_declared_types <- function(df, analyzer_version) {
-  if (!analyzer_at_least(analyzer_version, "0.5.0")) return(df)
-  for (col in intersect(names(.SUMMARY_050_COLS), names(df))) {
-    df[[col]] <- switch(.SUMMARY_050_COLS[[col]],
+  declared <- .declared_summary_cols(analyzer_version)
+  for (col in intersect(names(declared), names(df))) {
+    df[[col]] <- switch(declared[[col]],
                         TEXT    = as.character(df[[col]]),
                         INTEGER = as.integer(df[[col]]),
                         REAL    = as.double(df[[col]]))
@@ -1675,14 +1695,15 @@ db_analyzed_state <- function(con) {
   df
 }
 
-#' Add every declared 0.5.0 column the summary table lacks, with its declared type.
+#' Add every declared column the summary table lacks, with its declared type. The
+#' rows already there have NULL in it.
 .ensure_summary_columns <- function(con, analyzer_version) {
-  if (!analyzer_at_least(analyzer_version, "0.5.0")) return(invisible(character(0L)))
   if (!SUMMARY_TABLE %in% DBI::dbListTables(con)) return(invisible(character(0L)))
-  add <- setdiff(names(.SUMMARY_050_COLS), DBI::dbListFields(con, SUMMARY_TABLE))
+  declared <- .declared_summary_cols(analyzer_version)
+  add <- setdiff(names(declared), DBI::dbListFields(con, SUMMARY_TABLE))
   for (col in add) {
     DBI::dbExecute(con, sprintf('ALTER TABLE "%s" ADD COLUMN "%s" %s',
-                                SUMMARY_TABLE, col, .SUMMARY_050_COLS[[col]]))
+                                SUMMARY_TABLE, col, declared[[col]]))
   }
   invisible(add)
 }
@@ -1809,8 +1830,11 @@ db_analyzed_state <- function(con) {
 #'   untouched. Detail is expected to cover each package's latest version only;
 #'   the delete-by-package step still clears any prior-version detail rows so no
 #'   stale rows survive a re-analysis.
+#' @param external_calls_df Optional data.frame of the calls to other packages
+#'   (package, version, called_package, function, calls), the latest version's
+#'   like the edges. NULL (the default) leaves cran_external_calls untouched.
 #' @param description_df,release_notes_df Latest-only text rows; NULL leaves both tables untouched.
-#' @param analyzer_version The running analyzer build; gates the 0.5.0 schema steps.
+#' @param analyzer_version The running analyzer build; gates the schema steps.
 #' @param state_df   Version state rows (.version_state_rows). The packages'
 #'   state rows are replaced with those of the versions whose summary rows are
 #'   written; NULL leaves the packages with none, so nothing claims a commit
@@ -1820,7 +1844,8 @@ upsert_shard <- function(con, summary_df, churn_df, api_df,
                          functions_df = NULL, edges_df = NULL,
                          vignettes_df = NULL, description_df = NULL,
                          release_notes_df = NULL,
-                         analyzer_version = NA_character_, state_df = NULL) {
+                         analyzer_version = NA_character_, state_df = NULL,
+                         external_calls_df = NULL) {
   pkgs <- unique(as.character(summary_df$package))
   if (length(pkgs) == 0L) return(invisible(NULL))
 
@@ -1833,6 +1858,7 @@ upsert_shard <- function(con, summary_df, churn_df, api_df,
     .delete_by_package(con, "cran_api_history",  pkgs)
     if (!is.null(functions_df)) .delete_by_package(con, "cran_functions",  pkgs)
     if (!is.null(edges_df))     .delete_by_package(con, "cran_call_edges", pkgs)
+    if (!is.null(external_calls_df)) .delete_by_package(con, "cran_external_calls", pkgs)
     # Per package, not per version, for the same reason as the other detail
     # tables: a package moving to a new latest version must not leave the
     # previous version's vignette rows behind as though it still shipped them.
@@ -1854,9 +1880,10 @@ upsert_shard <- function(con, summary_df, churn_df, api_df,
       DBI::dbAppendTable(con, "cran_api_history", api_write)
     }
 
-    # -- Insert fresh per-function / per-call-edge detail --------------------
+    # -- Insert fresh per-function and per-call detail -----------------------
     .append_detail_table(con, "cran_functions",  functions_df)
     .append_detail_table(con, "cran_call_edges", edges_df)
+    .append_detail_table(con, "cran_external_calls", external_calls_df)
     .append_detail_table(con, "cran_vignettes",  vignettes_df)
 
     # -- Replace the latest-only DESCRIPTION fields and release notes ---------
@@ -1881,7 +1908,8 @@ upsert_shard <- function(con, summary_df, churn_df, api_df,
 #' @param derived_df   Package, version and .CROSS_VERSION_COLS of the versions skipped.
 #' @param churn_df     The packages' whole churn, replaced per package.
 #' @param api_df       API rows of the versions read or with a redone diff.
-#' @param functions_df,edges_df Detail of the newest version; written only for latest_pkgs.
+#' @param functions_df,edges_df,external_calls_df Detail of the newest version;
+#'   written only for latest_pkgs.
 #' @param vignettes_df Vignette rows of the versions read.
 #' @param state_df     State rows of the versions read or with a redone diff. Required,
 #'   so a write never leaves rows that no state row claims.
@@ -1891,12 +1919,12 @@ upsert_shard <- function(con, summary_df, churn_df, api_df,
 #'   a redone diff, whose API and state rows are replaced.
 #' @param newest       Each package's newest listed version, named by package.
 #' @param latest_pkgs  The packages whose newest version was read: only their
-#'   functions, edges and latest-only text are replaced.
+#'   functions, edges, external calls and latest-only text are replaced.
 #' @param description_df,release_notes_df Latest-only text rows.
-#' @param analyzer_version The running analyzer build; gates the 0.5.0 schema steps.
+#' @param analyzer_version The running analyzer build; gates the schema steps.
 #' @return invisible(NULL)
 upsert_versions <- function(con, summary_df, derived_df, churn_df, api_df,
-                            functions_df, edges_df, vignettes_df, state_df,
+                            functions_df, edges_df, external_calls_df, vignettes_df, state_df,
                             row_keys, api_keys, newest, latest_pkgs,
                             description_df = NULL, release_notes_df = NULL,
                             analyzer_version = NA_character_) {
@@ -1923,9 +1951,10 @@ upsert_versions <- function(con, summary_df, derived_df, churn_df, api_df,
     # CRAN churn is keyed by a version parsed from each commit subject, so the
     # run's whole recomputation replaces it.
     .delete_by_package(con, "cran_code_churn", pkgs)
-    # Functions and edges are the newest's alone.
+    # Functions, edges and external calls are the newest's alone.
     .delete_by_package(con, "cran_functions",  latest_pkgs)
     .delete_by_package(con, "cran_call_edges", latest_pkgs)
+    .delete_by_package(con, "cran_external_calls", latest_pkgs)
 
     .append_summary_rows(con, summary_df, analyzer_version)
     .null_repository_only_columns(con)
@@ -1949,6 +1978,7 @@ upsert_versions <- function(con, summary_df, derived_df, churn_df, api_df,
     }
     .append_detail_table(con, "cran_functions",  of_latest(functions_df))
     .append_detail_table(con, "cran_call_edges", of_latest(edges_df))
+    .append_detail_table(con, "cran_external_calls", of_latest(external_calls_df))
     .append_detail_table(con, "cran_vignettes",  vignettes_df)
     .mark_current_versions(con, "cran_vignettes", newest)
 

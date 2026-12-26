@@ -50,6 +50,11 @@
              stringsAsFactors = FALSE)
 }
 
+.uv_external_calls <- function(v, called) {
+  data.frame(package = "p", version = v, called_package = called, `function` = "f", calls = 2L,
+             check.names = FALSE, stringsAsFactors = FALSE)
+}
+
 .uv_vignettes <- function(v, current) {
   data.frame(package = "p", version = v, is_current = as.integer(current),
              file = "vignettes/intro.Rmd", title = paste("Intro", v), stringsAsFactors = FALSE)
@@ -107,6 +112,7 @@
                api_df = .uv_api(v, c('["a"]', '["b"]', "[]"), c(1, 2, 2)),
                functions_df = .uv_functions("1.2", "f2"),
                edges_df = .uv_edges("1.2", "f2"),
+               external_calls_df = .uv_external_calls("1.2", "stats"),
                vignettes_df = .uv_vignettes(v, c(0, 0, 1)),
                description_df = .uv_description("1.2", "Old"),
                release_notes_df = .uv_notes("1.2"),
@@ -192,6 +198,7 @@
     api_df = .uv_api(c("1.1", "1.3"), c('["a","b"]', '["c"]'), c(2, 3)),
     functions_df = .uv_functions("1.3", "f3"),
     edges_df = .uv_edges("1.3", "f3"),
+    external_calls_df = .uv_external_calls("1.3", "utils"),
     vignettes_df = .uv_vignettes("1.3", 1),
     state_df = rbind(.uv_state("1.3", "c4", "1.2", "c3", "2026-10-20T00:00:00Z", ROWS_GENERATION),
                      .uv_state("1.1", "c2", NA, NA, "2026-09-01T00:00:00Z")),
@@ -216,6 +223,7 @@
     api_df = .uv_api("1.1", '["a","b"]', 2),
     functions_df = .empty_functions_df(),
     edges_df = .empty_edges_df(),
+    external_calls_df = .empty_external_calls_df(),
     vignettes_df = .uv_vignettes("1.2", 1)[0L, ],
     state_df = .uv_state("1.1", "c2", NA, NA, "2026-09-01T00:00:00Z"),
     row_keys = .uv_keys("1.0"),
@@ -290,20 +298,24 @@ test_that("churn is replaced per package", {
   expect_identical(fx$churn_rows("p"), want)
 })
 
-test_that("functions and edges are replaced only where the newest was read", {
+test_that("functions, edges and external calls are replaced only where the newest was read", {
   fx <- .uv_fixture()
   .uv_write(fx, .uv_newest_read())
   expect_identical(fx$detail_rows("cran_functions")$version, "1.3")
   expect_identical(fx$detail_rows("cran_functions")$name, "f3")
   expect_identical(fx$detail_rows("cran_call_edges")$version, "1.3")
   expect_identical(fx$detail_rows("cran_call_edges")$from, "f3")
+  expect_identical(fx$detail_rows("cran_external_calls"), .uv_external_calls("1.3", "utils"))
 
   fx <- .uv_fixture()
   before_fns   <- fx$detail_rows("cran_functions")
   before_edges <- fx$detail_rows("cran_call_edges")
+  before_calls <- fx$detail_rows("cran_external_calls")
   .uv_write(fx, .uv_newest_skipped())
   expect_identical(fx$detail_rows("cran_functions"), before_fns)
   expect_identical(fx$detail_rows("cran_call_edges"), before_edges)
+  expect_identical(fx$detail_rows("cran_external_calls"), before_calls)
+  expect_identical(before_calls$version, "1.2")
   expect_identical(before_fns$version, "1.2")
 })
 

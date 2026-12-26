@@ -76,6 +76,9 @@
     # deliberate rebuild apart from a lost download.
     list(path = "tables.cran_functions",     min_ratio = 0.98,  max_loss = 0),
     list(path = "tables.cran_call_edges",    min_ratio = 0.98,  max_loss = 0),
+    # Latest version only, like the edges, so it moves as they do. A release from
+    # before the table does not count it, and is not compared.
+    list(path = "tables.cran_external_calls", min_ratio = 0.98, max_loss = 0),
     list(path = "tables.cran_code_churn",    min_ratio = 0.98,  max_loss = 0),
     # Monotone by construction on the scheduled path: SQLite does not shrink a
     # file on DELETE, it moves the page to the free list. Never fell across 30

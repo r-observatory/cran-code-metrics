@@ -29,7 +29,11 @@
     '{"Package":"demo","Title":"Caf\\u00e9 \\u00e0 la carte","rec":"dcf"}',
     '{"Package":"ignored","rec":"dcf"}',
     sprintf('{"file":"NEWS.md","rec":"release_notes","text":"%s"}', strrep("x", 5000L)),
-    '{"from":"bar","graph":"native","rec":"call_edge","to":"native_helper"}'
+    '{"from":"bar","graph":"native","rec":"call_edge","to":"native_helper"}',
+    '{"rec":"external_call","package":"stats","calls":3,"functions":{"sd":1,"var":2}}',
+    sprintf('{"rec":"external_call","package":"base","calls":600,"functions":{%s}}',
+            paste(sprintf('"f%03d":1', 1:600), collapse = ",")),
+    '{"rec":"external_call","package":null,"calls":1,"functions":{"\\u00e9":1},"reasons":{"not_found":1}}'
   )
 }
 
@@ -55,6 +59,7 @@ test_that("the one-call parse gives what the per-line parser gives", {
   expect_identical(parse_analyzer_records(lines), want)
   expect_identical(nrow(want$functions), 2L)
   expect_identical(nrow(want$datasets), 2L)
+  expect_identical(nrow(want$external_calls), 603L)
   expect_identical(want$summary$package, "demo")
 })
 

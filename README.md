@@ -85,6 +85,10 @@ For CRAN's data together with the other R Observatory sources, use
 
 ## Tables
 
+Each of the three databases has:
+
+- `data_dictionary` - what each table and column means.
+
 `cran-code-metrics.db`:
 
 - `cran_code_summary` - one row per package version, with the metric columns and
@@ -126,7 +130,8 @@ For CRAN's data together with the other R Observatory sources, use
 - `cran_dataset_contents` - one row per distinct content, with its shape, columns
   and value summaries. Key `content_id`.
 
-`cran-release-text.db` keeps the text history, every version and nothing cut:
+`cran-release-text.db` keeps the text history of every version. DESCRIPTION fields are whole;
+release notes are cut at 16,384 bytes:
 
 - `cran_description_history` - every DESCRIPTION field. Key `package`, `version`,
   `field`.
@@ -168,9 +173,10 @@ for each:
 - `undocumented_params_rate` is right from 0.5.5 on. In a row of an older build it is
   too high for many packages.
 - 0.5.5 also corrects `compiled_external_lib_exposure`, `sysreq_has_java`,
-  `comment_lines_src` and `translations`, and for data sets the places of missing
-  values, `crs_epsg`, `dt_indices`, `n_nan`, `n_infinite_pos` and `n_infinite_neg`. The
-  analyzer's README says what was wrong in the rows of an older build.
+  `comment_lines_src`, `comment_lines_tests` and `translations`, and for data sets the
+  places of missing values, `crs_epsg`, `dt_indices`, `n_nan`, `n_infinite_pos` and
+  `n_infinite_neg`. The analyzer's README says what was wrong in the rows of an older
+  build.
 - `confidence` in `cran_dataset_versions` is `exact`, `degraded` or `unmeasured`. An
   unmeasured dataset has no `content_id`.
 - What the metrics mean is in the
@@ -214,6 +220,8 @@ is reached. Set `GITHUB_TOKEN` so git fetches are authenticated.
 The tests run from the repository root and need R with RSQLite, DBI, jsonlite, digest, testthat and withr, plus bash, jq, zstd, git and sqlite3 on PATH. The release tests in `test-publish.R` skip without bash or jq, and those that read or write a `.zst` skip without zstd. Point `RPKG_ANALYZER_BIN` at an rpkg-analyzer binary (the workflows pin v0.5.5) to run the tests that need a real analyzer; without one they skip. A few tests skip when `rpkg-analyzer` is on PATH, so name the binary through the variable rather than PATH.
 
 `test-record-memo.R` also runs the builds that `RPA_TEST_BIN_040` and `RPA_TEST_BIN_050` name. `test-record-parse-corpus.R` holds the record parse and the dataset memo to the per-line parser over whole corpora of analyzer output when `RPA_PARSE_CORPUS_050` and `RPA_PARSE_CORPUS_040` name them as absolute paths: every `*.ndjson` or `*.ndjson.gz` file below, where the files under `mv/<package>/` are one package's versions in name order. With `RPA_PARSE_CORPUS_REPORT` set it appends one line per corpus, the label, the files read and the files found identical, separated by tabs.
+
+The descriptions in `data_dictionary` come from `dictionary.csv`, which has the tables and the columns this pipeline fills itself, and from the `dictionary.csv` that lies beside the analyzer binary for the columns it fills. Where both have a column, the row here counts. A test fails when a published table or column has no description; the daily run skips it with `SKIP_DICTIONARY_TEST`. A changed text goes out with the next shard that is published and does not start one.
 
 ## Notes
 

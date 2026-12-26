@@ -34,6 +34,7 @@ jobs:
           chmod +x "$HOME/.local/bin/rpkg-analyzer"
           echo "RPKG_ANALYZER_BIN=$HOME/.local/bin/rpkg-analyzer" >> "$GITHUB_ENV"
       - name: Run unit tests
+        # Without SKIP_DICTIONARY_TEST: a column without a description stops here.
         run: |
           # The .zst tests skip without zstd, so a runner without it fails here.
           zstd --version

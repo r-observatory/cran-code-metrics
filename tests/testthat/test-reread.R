@@ -2,7 +2,7 @@
 # version again, once. Until it is done the database holds the rows of both builds.
 
 .RR_OLD <- "0.5.3"
-.RR_NEW <- "0.5.4"
+.RR_NEW <- "0.5.5"
 
 # The calling test's analyzer: a stub of `build`.
 .rr_stub <- function(build, reads = names(.VST_RELEASES), frame = parent.frame(), ...) {
@@ -138,6 +138,55 @@ test_that("a package the new build cannot read keeps its rows and is parked", {
   expect_identical(.rr_status(out)$parked$timeout, 2L)
   after <- lapply(c("pattern", "plain"), function(p) .rr_kept(out, p))
   expect_identical(Map(function(now, then) now[names(then)], after, before), before)
+})
+
+test_that("a package that left the list is read again once, after the packages of the list", {
+  root <- .rr_sources(.RR_SPACES); .rr_stub(.RR_OLD)
+  out <- withr::local_tempdir()
+  .vs_run(out, root, .RR_LATEST)
+  before <- .rr_kept(out, "pattern")
+
+  .rr_stub(.RR_NEW)
+  listed <- .RR_LATEST[c("plain", "short")]
+  for (k in 1:2) .vs_run(out, root, listed, shard_size = 1L)
+  # `pattern` sorts first and is still to come.
+  expect_identical(.rr_written_by(out, .RR_OLD), paste("pattern", c("1.0", "1.10", "1.9")))
+  expect_identical(.rr_status(out)[c("n_universe", "n_remaining", "n_latest_on_build")],
+                   list(n_universe = 2L, n_remaining = 1L, n_latest_on_build = 2L))
+  expect_false(.rr_status(out)$bootstrap_complete)
+  # A list that could not be fetched names nobody, and nobody has left it.
+  .vs_run(out, root, .RR_LATEST[0L])
+  expect_identical(.rr_status(out)$n_shard, 0L)
+  expect_identical(.rr_kept(out, "pattern")[names(before)], before)
+
+  .vs_run(out, root, listed, shard_size = 1L)
+  expect_length(.rr_written_by(out, .RR_NEW), 8L)
+  expect_identical(.rr_status(out)$n_latest_on_build, 3L)
+  expect_true(.rr_status(out)$bootstrap_complete)
+  .vs_run(out, root, listed)
+  expect_identical(.rr_status(out)$n_shard, 0L)
+  expect_false(.rr_status(out)$changed)
+})
+
+test_that("a package that left the list and cannot be fetched keeps its rows and is parked", {
+  root <- .rr_sources(.RR_SPACES); .rr_stub(.RR_OLD)
+  out <- withr::local_tempdir()
+  .vs_run(out, root, .RR_LATEST)
+  before <- .rr_kept(out, "pattern")
+  file.rename(file.path(root, "pattern.git"), file.path(root, "taken-away.git"))
+
+  .rr_stub(.RR_NEW)
+  listed <- .RR_LATEST[c("plain", "short")]
+  for (i in seq_len(MAX_CLONE_FAILURES)) {
+    .vs_run(out, root, listed)
+    expect_identical(.rr_status(out)$shard_failures, 1L)
+  }
+  expect_identical(.rr_status(out)$parked$fetch, 1L)
+  .vs_run(out, root, listed)
+  expect_identical(.rr_status(out)[c("n_shard", "n_remaining", "n_latest_on_build")],
+                   list(n_shard = 0L, n_remaining = 0L, n_latest_on_build = 2L))
+  expect_true(.rr_status(out)$bootstrap_complete)
+  expect_identical(.rr_kept(out, "pattern")[names(before)], before)
 })
 
 test_that("a version whose tag is gone, and one no analyzer has read, do not hold their package in the queue", {

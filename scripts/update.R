@@ -858,6 +858,19 @@
     "SELECT COUNT(*) n FROM cran_dataset_versions WHERE content_id IS NULL")$n %||% 0L)
 }
 
+#' Packages with stored rows that the current list no longer names and whose latest
+#' row this analyzer has not read. None when the list is empty: then it could not
+#' be fetched, and no package has left it.
+.unlisted_todo <- function(con, universe_pkgs, skip_pkgs) {
+  if (length(universe_pkgs) == 0L || !SUMMARY_TABLE %in% DBI::dbListTables(con)) {
+    return(character(0L))
+  }
+  stored <- DBI::dbGetQuery(con, sprintf('SELECT DISTINCT package FROM "%s"',
+                                         SUMMARY_TABLE))$package
+  .recollect_todo(con, setdiff(stored, as.character(universe_pkgs)), skip_pkgs,
+                  sentinel = "datasets_scanned", latest_only = TRUE)
+}
+
 #' Clear the dataset-scan marker on rows produced by a build outside the running
 #' build's output class (.analyzer_output_class).
 #'
@@ -1651,6 +1664,11 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
     message(sprintf("packages with a Transit version to read: %d", length(transit_todo)))
     todo_pkgs <- sort(unique(c(changed, backfill, detail_backfill, dataset_backfill,
                                transit_todo)))
+    # Last, the stored packages the list no longer names. Each is read once per
+    # output class, or parked when its repository is gone too.
+    unlisted <- .unlisted_todo(con, universe$package, c(skip_pkgs, unread_pkgs))
+    message(sprintf("packages no longer listed to re-read: %d", length(unlisted)))
+    todo_pkgs <- c(todo_pkgs, unlisted)
   }
 
   # Take the first shard_size packages from the to-do list (deterministic order).
@@ -1807,7 +1825,7 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
                                 mc.cores       = ANALYSIS_CORES,
                                 mc.preschedule = FALSE)
 
-  # Collect results in input order (shard_pkgs is sorted, so DB is deterministic).
+  # Collect results in input order (shard_pkgs has a fixed order, so DB is deterministic).
   # All DB writes happen here in the parent process.
   for (i in seq_along(results)) {
     r   <- results[[i]]

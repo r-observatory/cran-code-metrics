@@ -1119,7 +1119,9 @@ default_io <- function() {
       clone_package(pkg, dest, token = Sys.getenv("GITHUB_TOKEN", ""))
     },
 
-    transit_versions = function() read_transit_versions(TRANSIT_VERSIONS_FILE)
+    transit_versions = function() read_transit_versions(TRANSIT_VERSIONS_FILE),
+
+    dictionary = function() stream_dictionary(DICTIONARY_FILE, "cran_")
   )
 }
 
@@ -2077,7 +2079,18 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
                             verdict_counts$over_cap_ok$count), file = stdout())
   flush(stdout())
 
-  # ---- 8c. Reclaim the space the deletes did not give back ------------------
+  # ---- 8c. What the tables and columns mean ---------------------------------
+  # Only on a run that is going to publish: a changed text goes out with the
+  # next release and never starts one. An unchanged one is compared and not
+  # written. Before the reclaim and the manifests, which describe the file as
+  # it is published.
+  if (isTRUE(changed)) {
+    write_dictionaries(stats::setNames(list(con, data_con, text_con),
+                                       basename(c(db_path, data_db_path, text_db_path))),
+                       io$dictionary)
+  }
+
+  # ---- 8d. Reclaim the space the deletes did not give back ------------------
   # Every re-scanned package is a delete followed by an insert, on both sides,
   # and SQLite keeps the pages a delete frees on the database's own free list
   # rather than returning them to the filesystem. A database that rewrites the
@@ -2146,7 +2159,7 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
   data_db_bytes <- as.numeric(file.info(data_db_path)$size %||% 0)
   text_db_bytes <- as.numeric(file.info(text_db_path)$size %||% 0)
 
-  # ---- 8d. What the dataset columns actually hold ---------------------------
+  # ---- 8e. What the dataset columns actually hold ---------------------------
   # A declared column that is NULL for every row in the corpus is not an honest
   # NA, it is a column nobody is filling, and it reads to a viewer exactly like
   # a fact that happens to be unknown. That went unnoticed for a year across a
@@ -2177,7 +2190,7 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
     # published beside the rest.
     tables = c("cran_code_summary", "cran_api_history", "cran_functions",
                "cran_call_edges", "cran_external_calls", "cran_code_churn",
-               "cran_metrics_failures"),
+               "cran_metrics_failures", "data_dictionary"),
     fp_table = "cran_code_summary", fp_cols = c("package", "version"),
     pkg_table = "cran_code_summary", ver_table = "cran_code_summary",
     stat_table = "cran_code_summary", stat_cols = c("loc_r", "n_fns_r"),
@@ -2186,7 +2199,8 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
   data_manifest <- build_manifest(
     data_con, series = "data", repo = PUBLISH_REPO, db_filename = DATA_DB_FILENAME,
     db_bytes = data_db_bytes,
-    tables = c("cran_datasets", "cran_dataset_versions", "cran_dataset_contents"),
+    tables = c("cran_datasets", "cran_dataset_versions", "cran_dataset_contents",
+               "data_dictionary"),
     fp_table = "cran_datasets", fp_cols = c("package", "name", "current_content_id"),
     pkg_table = "cran_datasets", ver_table = "cran_dataset_versions",
     stat_table = "cran_dataset_contents", stat_cols = c("nrow", "ncol"),
@@ -2196,7 +2210,7 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
     text_con, series = "text", repo = PUBLISH_REPO,
     db_filename = RELEASE_TEXT_DB_FILENAME, db_bytes = text_db_bytes,
     tables = c(DESCRIPTION_HISTORY_TABLE, RELEASE_NOTES_HISTORY_TABLE,
-               RELEASE_TEXT_VERSIONS_TABLE),
+               RELEASE_TEXT_VERSIONS_TABLE, "data_dictionary"),
     fp_table = RELEASE_TEXT_VERSIONS_TABLE, fp_cols = c("package", "version"),
     pkg_table = RELEASE_TEXT_VERSIONS_TABLE, ver_table = RELEASE_TEXT_VERSIONS_TABLE,
     stat_table = RELEASE_TEXT_VERSIONS_TABLE, stat_cols = "n_fields",
@@ -2617,7 +2631,10 @@ if (identical(sys.nframe(), 0L)) {
   source(file.path(.script_dir, "export.R"))
   source(file.path(.script_dir, "release_text.R"))
   source(file.path(.script_dir, "retention.R"))
+  source(file.path(.script_dir, "dictionary.R"))
+  source(file.path(.script_dir, "analyzer_dictionary.R"))
   TRANSIT_VERSIONS_FILE <- file.path(.script_dir, "transit-versions.csv")
+  DICTIONARY_FILE <- file.path(.script_dir, "..", "dictionary.csv")
 
   args <- commandArgs(trailingOnly = TRUE)
 

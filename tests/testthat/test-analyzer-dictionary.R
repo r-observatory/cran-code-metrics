@@ -67,6 +67,28 @@ test_that("without the analyser or its file the stream's own rows are all, and t
   }
 })
 
+test_that("a broken file beside the analyser costs its rows only, and the warning names the file", {
+  own <- .ad_own(c("x_functions", "", "One row per function."))
+  bin <- .ad_analyzer(c("functions", "loc", ""))
+  out <- capture.output(rows <- stream_dictionary(own, "x_", bin))
+  expect_length(out, 1L)
+  expect_match(out, "^::warning::")
+  expect_match(out, normalizePath(file.path(dirname(bin), "dictionary.csv")), fixed = TRUE)
+  expect_match(out, "has no description for functions.loc", fixed = TRUE)
+  expect_match(out, "this stream's own rows only", fixed = TRUE)
+  expect_equal(rows, read_dictionary(own))
+})
+
+test_that("a fault in the stream's own file is told with the path of the file", {
+  bin <- .ad_analyzer(c("functions", "loc", "Lines."))
+  gone <- file.path(withr::local_tempdir(), "dictionary.csv")
+  expect_silent(e <- tryCatch(stream_dictionary(gone, "x_", bin), error = conditionMessage))
+  expect_equal(e, paste0(gone, ": there is no such file"))
+  broken <- .ad_own(c("x_functions", "", ""))
+  expect_error(stream_dictionary(broken, "x_", bin),
+               paste0(broken, ": dictionary.csv has no description for x_functions"), fixed = TRUE)
+})
+
 test_that("an analyser reached through a link is described by the file beside the analyser", {
   skip_on_os("windows")
   bin <- .ad_analyzer(c("functions", "loc", "Lines."))
@@ -83,6 +105,17 @@ test_that("a database gets the rows about its own columns, in the order it has t
   held <- database_dictionary(con, rows)
   expect_equal(.ad_names(held), c("a", "a.z", "b", "b.y", "b.x"))
   expect_equal(rownames(held), as.character(1:5))
+})
+
+test_that("names are the same in any case everywhere, and the database's spelling is written", {
+  bin <- .ad_analyzer(c("Functions", "loc", "Lines."), c("functions", "File", "A file."))
+  own <- .ad_own(c("X_functions", "", "One row per function."),
+                 c("x_functions", "LOC", "Lines, empty in old rows."))
+  con <- .ad_db("CREATE TABLE x_Functions (loc INTEGER, file TEXT)")
+  held <- database_dictionary(con, stream_dictionary(own, "x_", bin))
+  expect_equal(.ad_names(held), c("x_Functions", "x_Functions.loc", "x_Functions.file"))
+  expect_equal(held$description,
+               c("One row per function.", "Lines, empty in old rows.", "A file."))
 })
 
 test_that("each database is written once, and an unchanged text leaves its file alone", {

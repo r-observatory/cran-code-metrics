@@ -130,7 +130,8 @@ Each of the three databases has:
 - `cran_dataset_contents` - one row per distinct content, with its shape, columns
   and value summaries. Key `content_id`.
 
-`cran-release-text.db` keeps the text history, every version and nothing cut:
+`cran-release-text.db` keeps the text history of every version. DESCRIPTION fields are whole;
+release notes are cut at 16,384 bytes:
 
 - `cran_description_history` - every DESCRIPTION field. Key `package`, `version`,
   `field`.
@@ -172,9 +173,10 @@ for each:
 - `undocumented_params_rate` is right from 0.5.5 on. In a row of an older build it is
   too high for many packages.
 - 0.5.5 also corrects `compiled_external_lib_exposure`, `sysreq_has_java`,
-  `comment_lines_src` and `translations`, and for data sets the places of missing
-  values, `crs_epsg`, `dt_indices`, `n_nan`, `n_infinite_pos` and `n_infinite_neg`. The
-  analyzer's README says what was wrong in the rows of an older build.
+  `comment_lines_src`, `comment_lines_tests` and `translations`, and for data sets the
+  places of missing values, `crs_epsg`, `dt_indices`, `n_nan`, `n_infinite_pos` and
+  `n_infinite_neg`. The analyzer's README says what was wrong in the rows of an older
+  build.
 - `confidence` in `cran_dataset_versions` is `exact`, `degraded` or `unmeasured`. An
   unmeasured dataset has no `content_id`.
 - What the metrics mean is in the

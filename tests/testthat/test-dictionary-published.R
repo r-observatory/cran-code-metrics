@@ -1,5 +1,5 @@
 # tests/testthat/test-dictionary-published.R: data_dictionary in the databases a
-# run publishes. Only the first test reads the real dictionary.csv.
+# run publishes. Only the first and the last test read the real dictionary.csv.
 if (!exists("read_dictionary", mode = "function")) {
   source(normalizePath(file.path("..", "..", "scripts", "dictionary.R")))
 }
@@ -141,7 +141,7 @@ test_that("fewer descriptions than the last release do not stop a publish", {
   expect_equal(retention_violations("code", manifest(5L), manifest(400L)), character(0))
 })
 
-test_that("a real run reads dictionary.csv, and the daily job skips the test of its text", {
+test_that("a real run has a dictionary, and the daily job skips the tests of its text", {
   expect_true(is.function(default_io()$dictionary))
   step <- function(file) {
     lines <- readLines(file.path("..", "..", ".github", "workflows", file))
@@ -151,4 +151,23 @@ test_that("a real run reads dictionary.csv, and the daily job skips the test of 
   }
   expect_match(step("update.yml"), 'SKIP_DICTIONARY_TEST: "true"', fixed = TRUE)
   expect_no_match(step("test.yml"), 'SKIP_DICTIONARY_TEST: "', fixed = TRUE)
+})
+
+test_that("a real run finds this stream's file and the analyser's, and joins them by its prefix", {
+  # It reads the real dictionary.csv, so the daily job skips it like the first test.
+  skip_if(nzchar(Sys.getenv("SKIP_DICTIONARY_TEST")), "SKIP_DICTIONARY_TEST is set")
+  bin <- file.path(withr::local_tempdir(), "rpkg-analyzer")
+  file.create(bin)
+  utils::write.csv(data.frame(table_name = "functions", column_name = "loc", description = "Lines.",
+                              unit = "", null_means = "", source = ""),
+                   file.path(dirname(bin), "dictionary.csv"), row.names = FALSE)
+  withr::local_envvar(RPKG_ANALYZER_BIN = bin)
+  # The path as the command line sets it, from the folder of update.R.
+  script_dir <- normalizePath(file.path("..", "..", "scripts"))
+  set <- grep("^  DICTIONARY_FILE <- ", readLines(file.path(script_dir, "update.R")), value = TRUE)
+  .local_global("DICTIONARY_FILE", eval(parse(text = set), list(.script_dir = script_dir)))
+  rows <- default_io()$dictionary()
+  loc <- rows[rows$table_name == "cran_functions" & rows$column_name %in% c("", "loc"), ]
+  expect_equal(loc$column_name, c("", "loc"))
+  expect_equal(loc$description[2], "Lines.")
 })

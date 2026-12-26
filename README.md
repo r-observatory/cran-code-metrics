@@ -161,12 +161,16 @@ for each:
   [cran-feed](https://github.com/r-observatory/cran-feed).
 - Every figure comes from reading the source, so calls made while a package runs are
   not in the call graph. NULL means there is no figure, which is not zero.
-- `analyzer_version` says which build read a row. Moving to 0.5.4 reads every version
+- `analyzer_version` says which build read a row. Moving to 0.5.5 reads every version
   again, which takes several runs. Until it is done, some rows are still from an older
   build: their 24 new columns are NULL and their packages have no rows in
   `cran_external_calls`. Compare packages on rows of one build.
-- `undocumented_params_rate` is right from 0.5.4 on. In a row of an older build it is
+- `undocumented_params_rate` is right from 0.5.5 on. In a row of an older build it is
   too high for many packages.
+- 0.5.5 also corrects `compiled_external_lib_exposure`, `sysreq_has_java`,
+  `comment_lines_src` and `translations`, and for data sets the places of missing
+  values, `crs_epsg`, `dt_indices`, `n_nan`, `n_infinite_pos` and `n_infinite_neg`. The
+  analyzer's README says what was wrong in the rows of an older build.
 - `confidence` in `cran_dataset_versions` is `exact`, `degraded` or `unmeasured`. An
   unmeasured dataset has no `content_id`.
 - What the metrics mean is in the
@@ -207,7 +211,7 @@ several runs: each shard is published so progress survives a restart, and the
 workflow keeps starting shards until the catalog is complete or a time budget
 is reached. Set `GITHUB_TOKEN` so git fetches are authenticated.
 
-The tests run from the repository root and need R with RSQLite, DBI, jsonlite, digest, testthat and withr, plus bash, jq, zstd, git and sqlite3 on PATH. The release tests in `test-publish.R` skip without bash or jq, and those that read or write a `.zst` skip without zstd. Point `RPKG_ANALYZER_BIN` at an rpkg-analyzer binary (the workflows pin v0.5.4) to run the tests that need a real analyzer; without one they skip. A few tests skip when `rpkg-analyzer` is on PATH, so name the binary through the variable rather than PATH.
+The tests run from the repository root and need R with RSQLite, DBI, jsonlite, digest, testthat and withr, plus bash, jq, zstd, git and sqlite3 on PATH. The release tests in `test-publish.R` skip without bash or jq, and those that read or write a `.zst` skip without zstd. Point `RPKG_ANALYZER_BIN` at an rpkg-analyzer binary (the workflows pin v0.5.5) to run the tests that need a real analyzer; without one they skip. A few tests skip when `rpkg-analyzer` is on PATH, so name the binary through the variable rather than PATH.
 
 `test-record-memo.R` also runs the builds that `RPA_TEST_BIN_040` and `RPA_TEST_BIN_050` name. `test-record-parse-corpus.R` holds the record parse and the dataset memo to the per-line parser over whole corpora of analyzer output when `RPA_PARSE_CORPUS_050` and `RPA_PARSE_CORPUS_040` name them as absolute paths: every `*.ndjson` or `*.ndjson.gz` file below, where the files under `mv/<package>/` are one package's versions in name order. With `RPA_PARSE_CORPUS_REPORT` set it appends one line per corpus, the label, the files read and the files found identical, separated by tabs.
 
@@ -220,11 +224,15 @@ source; there is no external `cloc` dependency.
 
 CRAN served a few versions from `src/contrib/Transit` and deleted each when it was replaced, so `github.com/cran` never tagged them and CRAN's archive does not hold them (Rcpp 1.1.1-1, in April 2026, is one). `scripts/transit-versions.csv` lists each with the tag it follows, when CRAN listed it, and a copy in a dated Posit Package Manager snapshot pinned by its SHA-256. After the clone, each listed version is committed onto the tag it follows, byte for byte from that copy, and tagged, so the walk reads it between that tag and the next release and its churn is counted against that tag. A package with a listed version that has no row is queued, an archived one included. A copy that cannot be downloaded or does not match its checksum fails the package at the clone stage and its stored rows stay as they are. Posit's copies give `RSPM` as DESCRIPTION's `Repository` and carry no `MD5` file, so a Transit version's churn counts `MD5` as removed.
 
-Moving the rpkg-analyzer pin re-queues every package unless `ANALYZER_SAME_OUTPUT` in `scripts/config.R` also names the build the stored rows came from. Add a build there only when the analyzer gate has shown that it reproduces the pinned build record for record, and quote the gate report in the pin PR; to rescan on purpose, set the list to the new pin alone, as 0.5.4 does. `test-workflow-analyzer-pin.R` fails while the pinned build is missing from the list, so the choice is made in the PR that moves the pin. Each run prints the output class and how many latest rows it covers, and the manifests carry `analyzer_version`, `output_class` and `n_latest_on_build` under `bootstrap`.
+Moving the rpkg-analyzer pin re-queues every package unless `ANALYZER_SAME_OUTPUT` in `scripts/config.R` also names the build the stored rows came from. Add a build there only when the analyzer gate has shown that it reproduces the pinned build record for record, and quote the gate report in the pin PR; to rescan on purpose, set the list to the new pin alone, as 0.5.5 does. `test-workflow-analyzer-pin.R` fails while the pinned build is missing from the list, so the choice is made in the PR that moves the pin. Each run prints the output class and how many latest rows it covers, and the manifests carry `analyzer_version`, `output_class` and `n_latest_on_build` under `bootstrap`.
 
-A rescan goes a shard at a time, and every shard is published. A package keeps all its rows until its shard has read every version of it again, so the database holds rows of both builds for a while, and no package is without its rows. A run that reaches its time budget starts the next one, and the schedule starts one too. To see how far it is, compare `n_latest_on_build` in the manifest with the number of packages; `latest_by_build` in `run-status.json` counts the latest rows of each build.
+A rescan goes a shard at a time, and every shard is published. A package keeps all its rows until its shard has read every version of it again, so the database holds rows of both builds for a while, and no package is without its rows. A run that reaches its time budget starts the next one, and the schedule starts one too. To see how far it is, compare `n_latest_on_build` in the manifest with `n_analyzed` beside it, the number of packages stored; `latest_by_build` in `run-status.json` counts the latest rows of each build.
+
+Stored packages that CRAN no longer lists, not even in its archive, come last and are read again once too. One whose repository is gone as well keeps its old rows, and is parked after repeated failures.
 
 When none are left, look at `parked` in the manifests. A package that the new build could not read keeps its old rows, and is parked after repeated failures. While it is parked it gets no new releases either. `--unpark` tries it again, and `analyze` or `timeout` above 0 there means some rows are still the old build's.
+
+Going back to 0.5.3 means going back to the scripts of that time as well, and they do not know `cran_external_calls`. Drop the table in the same step, or it stays in the database and goes stale. The pin alone cannot go back: each shard would then delete calls and write none, and the retention check would soon stop the publishing.
 
 In the API history, `exports_added`, `exports_removed` and `n_exports` come from the pipeline's own reading of the NAMESPACE, not from the analyzer. When a version is read again, the diff of the version after it is worked out again too, even if that one is not read.
 

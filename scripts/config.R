@@ -37,9 +37,10 @@ MAX_ANALYZER_READ_ATTEMPTS <- 2L
 
 # Builds whose output the pinned build reproduces record for record, as the
 # analyzer gate report quoted in the pin PR shows. A build not listed stands
-# alone, so leaving one out costs a rescan and never skips one. 0.5.4 stands
-# alone: it adds columns and a record, and changes figures of columns there were.
-ANALYZER_SAME_OUTPUT <- "0.5.4"
+# alone, so leaving one out costs a rescan and never skips one. 0.5.5 stands
+# alone: beside 0.5.3 it has more columns and a record, and other figures in columns
+# there were.
+ANALYZER_SAME_OUTPUT <- "0.5.5"
 
 # Timeouts, crashes and git timeouts a package may take under one analyzer
 # build and one WORKER_TIMEOUT before it is parked. A timeout costs a worker

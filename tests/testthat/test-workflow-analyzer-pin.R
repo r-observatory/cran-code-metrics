@@ -8,19 +8,19 @@
   sub("^gh release download (v[0-9.]+) .*$", "\\1", hits)
 }
 
-test_that("update.yml and test.yml install rpkg-analyzer v0.5.4", {
-  expect_identical(.analyzer_pins("update.yml"), "v0.5.4")
-  expect_identical(.analyzer_pins("test.yml"), "v0.5.4")
+test_that("update.yml and test.yml install rpkg-analyzer v0.5.5", {
+  expect_identical(.analyzer_pins("update.yml"), "v0.5.5")
+  expect_identical(.analyzer_pins("test.yml"), "v0.5.5")
 })
 
 test_that("the pinned build is in ANALYZER_SAME_OUTPUT, so a pin change says what it re-queues", {
   expect_true(sub("^v", "", .analyzer_pins("update.yml")) %in% ANALYZER_SAME_OUTPUT)
 })
 
-test_that("0.5.4 stands alone, because it writes rows no build before it writes", {
-  expect_identical(ANALYZER_SAME_OUTPUT, "0.5.4")
-  expect_identical(.analyzer_output_class("0.5.4"), "0.5.4")
-  expect_false("0.5.4" %in% .analyzer_output_class("0.5.3"))
+test_that("0.5.5 stands alone, because it writes rows no build before it writes", {
+  expect_identical(ANALYZER_SAME_OUTPUT, "0.5.5")
+  expect_identical(.analyzer_output_class("0.5.5"), "0.5.5")
+  expect_false("0.5.5" %in% .analyzer_output_class("0.5.3"))
 })
 
 test_that("the installed analyzer reports the pinned build, as the class names it", {
@@ -110,7 +110,7 @@ test_that("the installed analyzer reports the pinned build, as the class names i
   stats::setNames(as.character(df$analyzer_version), df$package)
 }
 
-test_that("under the 0.5.4 pin every package of a 0.5.3 database is re-read, and one the new build cannot read keeps its rows", {
+test_that("under the 0.5.5 pin every package of a 0.5.3 database is re-read, and one the new build cannot read keeps its rows", {
   skip_on_os("windows")
   stub_dir <- withr::local_tempdir()
   out      <- withr::local_tempdir()
@@ -132,20 +132,20 @@ test_that("under the 0.5.4 pin every package of a 0.5.3 database is re-read, and
 
   # The pinned build. It reads the self-check package, pkgA and pkgC, and exits
   # non-zero on pkgB. Two packages a shard, so the queue takes more than one.
-  .stub_analyzer_bin(stub_dir, "0.5.4", reads = c("0.0.1", "1.0", "3.0"),
+  .stub_analyzer_bin(stub_dir, "0.5.5", reads = c("0.0.1", "1.0", "3.0"),
                      input_kind = ANALYZER_INPUT_KIND, stats = TRUE)
   first <- .pin_run(io, out, shard_size = 2L)
 
   # Every package is back in the queue.
   expect_true("dataset scans invalidated by analyzer change: 3" %in% first$messages)
-  expect_true("analyzer 0.5.4, output class 0.5.4; latest rows on class: 0 of 3" %in% first$messages)
+  expect_true("analyzer 0.5.5, output class 0.5.5; latest rows on class: 0 of 3" %in% first$messages)
   expect_identical(first$n_shard, 2L)
   expect_identical(first$n_remaining, 1L)
 
   # pkgA was re-read. pkgC waits for the next shard with its 0.5.3 rows: every
   # value it had is as it was, in every table.
   expect_identical(first$n_fresh, 1L)
-  expect_identical(.pin_builds(out), c(pkgA = "0.5.4", pkgB = "0.5.3", pkgC = "0.5.3"))
+  expect_identical(.pin_builds(out), c(pkgA = "0.5.5", pkgB = "0.5.3", pkgC = "0.5.3"))
   expect_identical(.pin_kept(.package_rows(out, "pkgC"), before$pkgC),
                    .pin_kept(before$pkgC, before$pkgC))
 
@@ -164,7 +164,7 @@ test_that("under the 0.5.4 pin every package of a 0.5.3 database is re-read, and
   expect_identical(
     .pin_query(out, "SELECT package, stage, analyzer_version, timeout_failures, reason
                        FROM cran_metrics_failures"),
-    data.frame(package = "pkgB", stage = "crash", analyzer_version = "0.5.4",
+    data.frame(package = "pkgB", stage = "crash", analyzer_version = "0.5.5",
                timeout_failures = 1L,
                reason = paste0("analyzer exited with status 1 on a version with analyzer rows",
                                .limit_note(.analyzer_limit()$limit_mb)),
@@ -177,7 +177,7 @@ test_that("under the 0.5.4 pin every package of a 0.5.3 database is re-read, and
   expect_true("dataset scans invalidated by analyzer change: 0" %in% second$messages)
   expect_identical(second$n_shard, 2L)
   expect_identical(second$n_fresh, 1L)
-  expect_identical(.pin_builds(out), c(pkgA = "0.5.4", pkgB = "0.5.3", pkgC = "0.5.4"))
+  expect_identical(.pin_builds(out), c(pkgA = "0.5.5", pkgB = "0.5.3", pkgC = "0.5.5"))
   for (i in seq_len(MAX_TIMEOUT_FAILURES - 2L)) {
     expect_identical(.pin_run(io, out, shard_size = 2L)$shard_failures$packages, "pkgB")
   }
@@ -186,17 +186,17 @@ test_that("under the 0.5.4 pin every package of a 0.5.3 database is re-read, and
   done <- .pin_run(io, out, shard_size = 2L)
   expect_identical(done$n_shard, 0L)
   expect_equal(done$permanent_failures, 1L)
-  expect_true("analyzer 0.5.4, output class 0.5.4; latest rows on class: 2 of 3" %in% done$messages)
+  expect_true("analyzer 0.5.5, output class 0.5.5; latest rows on class: 2 of 3" %in% done$messages)
   expect_identical(.pin_kept(.package_rows(out, "pkgB"), before$pkgB),
                    .pin_kept(before$pkgB, before$pkgB))
   status <- jsonlite::fromJSON(file.path(out, "run-status.json"), simplifyVector = FALSE)
-  expect_identical(status$latest_by_build, list(`0.5.3` = 1L, `0.5.4` = 2L))
+  expect_identical(status$latest_by_build, list(`0.5.3` = 1L, `0.5.5` = 2L))
   expect_identical(status$parked$timeout, 1L)
 })
 
 test_that("a build that is listed beside the pinned one re-queues nothing", {
   skip_on_os("windows")
-  .local_global("ANALYZER_SAME_OUTPUT", c("0.5.4", "0.5.5"))
+  .local_global("ANALYZER_SAME_OUTPUT", c("0.5.5", "0.5.6"))
   stub_dir <- withr::local_tempdir()
   out      <- withr::local_tempdir()
   io <- .pin_io(c(pkgA = "1.0"))
@@ -204,18 +204,18 @@ test_that("a build that is listed beside the pinned one re-queues nothing", {
     .stub_analyzer_bin(stub_dir, build, reads = c("0.0.1", "1.0"),
                        input_kind = ANALYZER_INPUT_KIND, stats = TRUE)
   }
-  withr::local_envvar(RPKG_ANALYZER_BIN = stub("0.5.4"))
+  withr::local_envvar(RPKG_ANALYZER_BIN = stub("0.5.5"))
   expect_identical(.pin_run(io, out)$n_fresh, 1L)
 
-  for (build in c("0.5.5", "0.5.4")) {
+  for (build in c("0.5.6", "0.5.5")) {
     stub(build)
     moved <- .pin_run(io, out)
     expect_true("dataset scans invalidated by analyzer change: 0" %in% moved$messages,
                 info = build)
     expect_true("packages to re-read under this analyzer: 0" %in% moved$messages, info = build)
-    expect_true(sprintf("analyzer %s, output class 0.5.4 0.5.5; latest rows on class: 1 of 1",
+    expect_true(sprintf("analyzer %s, output class 0.5.5 0.5.6; latest rows on class: 1 of 1",
                         build) %in% moved$messages, info = build)
     expect_identical(moved$n_shard, 0L, info = build)
   }
-  expect_identical(.pin_builds(out), c(pkgA = "0.5.4"))
+  expect_identical(.pin_builds(out), c(pkgA = "0.5.5"))
 })

@@ -166,10 +166,10 @@ for each:
   [cran-feed](https://github.com/r-observatory/cran-feed).
 - Every figure comes from reading the source, so calls made while a package runs are
   not in the call graph. NULL means there is no figure, which is not zero.
-- `analyzer_version` says which build read a row. Moving to 0.5.5 reads every version
-  again, which takes several runs. Until it is done, some rows are still from an older
-  build: their 24 new columns are NULL and their packages have no rows in
-  `cran_external_calls`. Compare packages on rows of one build.
+- `analyzer_version` says which build read a row. In December 2026 every version was
+  read again with 0.5.5. A package that could not be fetched then keeps its older rows:
+  their 24 new columns are NULL, and it has no rows in `cran_external_calls`. Compare
+  packages on rows of one build.
 - `undocumented_params_rate` is right from 0.5.5 on. In a row of an older build it is
   too high for many packages.
 - 0.5.5 also corrects `compiled_external_lib_exposure`, `sysreq_has_java`,

@@ -152,7 +152,8 @@ analyze_version <- function(ctx) {
 
 # The function one deprecation call says is going, or NULL. For base R it is `old`
 # where that is a string, else the function the call stands in: the first argument
-# is the replacement. For lifecycle it is `what`, unless that names an argument.
+# is the replacement. For lifecycle it is `what`, unless that names an argument;
+# made from sys.call(), it names the function the call stands in.
 .deprecated_fn <- function(d) {
   base <- d$fn %in% .BASE_DEPRECATIONS
   takes <- if (base) function(new, package, msg, old) NULL else function(when, what, ...) NULL
@@ -160,6 +161,7 @@ analyze_version <- function(ctx) {
   args <- .retry_after_time_limit(as.list(match.call(takes, given)), error = function(e) list())
   if (base) return(if (is.character(args[["old"]])) args[["old"]] else d$owner)
   what <- args[["what"]]
+  if ("sys.call" %in% all.names(what)) return(d$owner)
   if (is.character(what) && grepl("^[^(]+\\(\\)$", what)) {
     gsub("^[[:alnum:].]+:::?|`|\\(\\)$", "", what)
   }

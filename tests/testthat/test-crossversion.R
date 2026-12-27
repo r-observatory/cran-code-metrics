@@ -511,6 +511,11 @@ test_that("a call in a comment or a string, and one outside a function, name not
   expect_identical(sig, list(symbols = character(0L), uses_lifecycle = FALSE))
 })
 
+test_that("a lifecycle call whose `what` is made from sys.call() names the function it stands in", {
+  sig <- .dep_signals('f <- function(x) {\n  lifecycle::deprecate_warn("0.6.0", format(sys.call()[1]), "g()")\n}\n')
+  expect_identical(sig$symbols, "f")
+})
+
 test_that("lifecycle's calls name the function in `what`, and none where it is an argument", {
   sig <- .dep_signals(
     'f <- function() lifecycle::deprecate_warn("1.0.0", "f()", "g()")\n',

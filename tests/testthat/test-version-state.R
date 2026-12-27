@@ -81,7 +81,7 @@ test_that("analyze_package gives every version its commit, tree, predecessor and
   }, character(1L)))
   expect_identical(st$uses_lifecycle,
                    vapply(walked, function(s) as.integer(s$uses_lifecycle), integer(1L)))
-  expect_identical(st$deprecated, c("[]", "[\"a\"]", "[\"b\",\"a\"]", "[]"))
+  expect_identical(st$deprecated, c("[]", "[\"b\"]", "[\"a\",\"b\"]", "[]"))
   expect_identical(st$uses_lifecycle, c(0L, 0L, 1L, 0L))
 })
 
@@ -201,7 +201,7 @@ test_that("run_update writes one state row for every summary row, from the clone
   expect_identical(st$tree_sha, .vst_rev_parse(src, paste0(st$version, "^{tree}")))
   expect_identical(st$prev_version, c(NA, "1.0"))
   expect_identical(st$prev_commit, c(NA, st$commit_sha[[1L]]))
-  expect_identical(st$deprecated, c("[]", "[\"a\"]"))
+  expect_identical(st$deprecated, c("[]", "[\"b\"]"))
   expect_identical(st$uses_lifecycle, c(0L, 0L))
   expect_true(all(grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", st$read_at)))
   expect_true(all(st$read_at >= t0))
@@ -236,7 +236,7 @@ test_that("a re-run replaces the package's state rows with the new walk's", {
   expect_identical(st$commit_sha, .vst_rev_parse(src, c("1.0", "1.9", "1.10")))
   expect_identical(st$prev_version, c(NA, "1.0", "1.9"))
   expect_identical(st$prev_commit, c(NA, st$commit_sha[1:2]))
-  expect_identical(st$deprecated[[3L]], "[\"b\",\"a\"]")
+  expect_identical(st$deprecated[[3L]], "[\"a\",\"b\"]")
   expect_identical(st$uses_lifecycle[[3L]], 1L)
   expect_false(any(st$read_at == "then"))
 })

@@ -442,47 +442,85 @@ test_that("empty summary_df returns data.frame with all cross-version columns", 
 # 11. deprecation_signals() unit tests
 # ---------------------------------------------------------------------------
 
-test_that("deprecation_signals detects .Deprecated and .Defunct symbols", {
-  file_map <- list(
-    "R/old.R" = 'old_fn <- function() { .Deprecated("old_fn"); 1 }\n',
-    "R/gone.R" = '.Defunct("gone_fn")\n'
-  )
-  ctx <- build_context("p", "1.0", "1.0", "2020-01-01",
-                       names(file_map), function(p) file_map[[p]] %||% "")
-  sig <- deprecation_signals(ctx)
-  expect_true("old_fn" %in% sig$symbols)
-  expect_true("gone_fn" %in% sig$symbols)
+# The signals of a package whose R code is `code`, one string per file.
+.dep_signals <- function(..., namespace = "") {
+  map <- c(list(NAMESPACE = namespace), list(...))
+  if (is.null(names(list(...)))) names(map)[-1L] <- sprintf("R/f%d.R", seq_along(list(...)))
+  deprecation_signals(build_context("p", "1.0", "1.0", "2020-01-01", names(map),
+                                    function(p) map[[p]] %||% ""))
+}
+
+test_that("a deprecated function is the one whose body has the call, not the replacement it names", {
+  sig <- .dep_signals('old_fn <- function(x) {\n  .Deprecated("new_fn")\n  new_fn(x)\n}\n',
+                      'gone_fn = function(...) base::.Defunct("new_fn", package = "p")\n',
+                      'told_fn <- function(x) .Deprecated(msg = "no longer needed")\n',
+                      '"half<-" <- function(x, value) { if (is.null(x)) .Deprecated(); x }\n')
+  expect_setequal(sig$symbols, c("old_fn", "gone_fn", "told_fn", "half<-"))
   expect_false(sig$uses_lifecycle)
+})
+
+test_that("old = names the deprecated function where it is a string", {
+  sig <- .dep_signals('f.default <- function(x) .Deprecated(new = "g", old = "f")\n',
+                      'h <- function(x) .Deprecated("g", "p", "h is going", "h_old")\n',
+                      'k <- function(x) .Deprecated("g", old = as.character(sys.call())[1L])\n')
+  expect_setequal(sig$symbols, c("f", "h_old", "k"))
+})
+
+test_that("a call in a function within a function marks the one the package defines", {
+  sig <- .dep_signals('f <- function(x) {\n  warn <- function() .Deprecated("g")\n  sapply(x[, 1], function(i) warn())\n}\n')
+  expect_identical(sig$symbols, "f")
+})
+
+test_that("S4 generics and methods go by their generic, and a method in a list or class by both names", {
+  sig <- .dep_signals(
+    'setGeneric("area", function(x) standardGeneric("area"))\n',
+    'setMethod("area", "Shape", function(x) .Deprecated("size"))\n',
+    'setReplaceMethod("width", "Shape", function(x, value) .Defunct("size<-"))\n',
+    'Loader <- R6Class("Loader", public = list(\n  stop = function() .Deprecated("close"), go = function() 1))\n')
+  expect_setequal(sig$symbols, c("area", "width<-", "Loader$stop"))
+})
+
+test_that("a call in a comment or a string, and one outside a function, name nothing", {
+  sig <- .dep_signals('# .Deprecated("a")\nf <- function() "lifecycle::deprecate_warn(1, \\"b()\\")"\n',
+                      '.Defunct("gone_fn")\n')
+  expect_identical(sig, list(symbols = character(0L), uses_lifecycle = FALSE))
+})
+
+test_that("lifecycle's calls name the function in `what`, and none where it is an argument", {
+  sig <- .dep_signals(
+    'f <- function() lifecycle::deprecate_warn("1.0.0", "f()", "g()")\n',
+    'lifecycle::deprecate_soft("2.0.0", "mypkg::bar()")\n',
+    'h <- function(...) lifecycle::deprecate_stop(what = "h_old()", when = "2.0.0", ...)\n',
+    'half <- function(x, by) {\n  lifecycle::deprecate_warn("1.0", "half(by)")\n  lifecycle::deprecate_warn("1.0", "half(x = \'must be a number\')")\n}\n',
+    'k <- function(x) lifecycle::deprecate_soft("1.0", paste0("k(", x, ")"))\n')
+  expect_setequal(sig$symbols, c("f", "bar", "h_old"))
+  expect_true(sig$uses_lifecycle)
+  expect_identical(.dep_signals('half <- function(x, by) lifecycle::deprecate_warn("1.0", "half(by)")\n'),
+                   list(symbols = character(0L), uses_lifecycle = TRUE))
+})
+
+test_that("lifecycle's calls count without lifecycle:: where NAMESPACE imports them", {
+  code <- 'f <- function() deprecate_warn("1.0.0", "f()", "g()")\n'
+  want <- list(symbols = "f", uses_lifecycle = TRUE)
+  expect_identical(.dep_signals(code, namespace = "importFrom(lifecycle, deprecate_warn)\n"), want)
+  expect_identical(.dep_signals(code, namespace = "import(lifecycle)\n"), want)
+  # A function of the package's own by that name takes other arguments.
+  expect_identical(.dep_signals('f <- function() deprecate_warn("f()", "g()")\n'),
+                   list(symbols = character(0L), uses_lifecycle = FALSE))
+})
+
+test_that("a file that is not UTF-8 is read, and one R cannot parse is passed over", {
+  latin1 <- rawToChar(c(charToRaw("# caf"), as.raw(0xe9), charToRaw('\nf <- function() .Deprecated("g", msg = "caf'),
+                        as.raw(0xe9), charToRaw('")\n')))
+  sig <- .dep_signals(latin1, 'g <- function( .Deprecated("h")\n', 'h <- function() .Deprecated("i")\n')
+  expect_setequal(sig$symbols, c("f", "h"))
 })
 
 test_that("deprecation_signals reads every file R reads as code, and no other", {
   map <- lapply(c("R/a.R" = "a", "R/b.r" = "b", "R/c.S" = "c", "R/d.s" = "d", "R/e.q" = "e",
                   "R/unix/f.R" = "f", "R/old/g.R" = "g", "R/h.txt" = "h"),
-                function(sym) sprintf(".Deprecated(\"%s\")\n", sym))
-  ctx <- build_context("p", "1.0", "1.0", "2024-01-01", names(map), function(p) map[[p]] %||% "")
-  expect_setequal(deprecation_signals(ctx)$symbols, c("a", "b", "c", "d", "e", "f"))
-})
-
-test_that("deprecation_signals detects lifecycle calls and extracts what symbol", {
-  file_map <- list(
-    "R/dep.R" = 'f <- function() { lifecycle::deprecate_warn("1.0.0", "f()"); }\n'
-  )
-  ctx <- build_context("p", "1.0", "1.0", "2020-01-01",
-                       names(file_map), function(p) file_map[[p]] %||% "")
-  sig <- deprecation_signals(ctx)
-  expect_true(sig$uses_lifecycle)
-  expect_true("f" %in% sig$symbols)
-})
-
-test_that("deprecation_signals handles lifecycle with pkg:: prefix in what", {
-  file_map <- list(
-    "R/dep.R" = 'lifecycle::deprecate_soft("2.0.0", "mypkg::bar()")\n'
-  )
-  ctx <- build_context("p", "2.0", "2.0", "2021-01-01",
-                       names(file_map), function(p) file_map[[p]] %||% "")
-  sig <- deprecation_signals(ctx)
-  expect_true(sig$uses_lifecycle)
-  expect_true("bar" %in% sig$symbols)
+                function(sym) sprintf("%s <- function() .Deprecated(\"new\")\n", sym))
+  expect_setequal(do.call(.dep_signals, map)$symbols, c("a", "b", "c", "d", "e", "f"))
 })
 
 test_that("deprecation_signals returns empty symbols and FALSE when no signals present", {

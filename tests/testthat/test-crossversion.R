@@ -491,6 +491,38 @@ test_that("old = names the deprecated function where it is a string", {
   expect_setequal(sig$symbols, c("f", "h_old", "k"))
 })
 
+test_that("old = is cleaned like lifecycle's what, and text that names no function is not taken", {
+  sig <- .dep_signals('f <- function() .Deprecated("g()", old = "f_old()")\n',
+                      'h <- function() .Defunct("g", old = "pkg::h_old")\n',
+                      'k <- function() .Deprecated("g", old = "`half<-` ()")\n')
+  expect_setequal(sig$symbols, c("f_old", "h_old", "half<-"))
+  for (old in c("f(x = 1)", "Filter 'relief'", "stiff=TRUE", "use of f() in a formula", "")) {
+    code <- sprintf('f <- function(x) .Deprecated("g", old = "%s")\n', old)
+    expect_identical(.dep_signals(code)$symbols, "f", info = old)
+  }
+})
+
+test_that("a function wrapped where it is defined goes by the name it is given", {
+  sig <- .dep_signals('f <- structure(function(x) .Deprecated("g"), ex = function() f(1))\n',
+                      'h <- memoise::memoise(function(x) {\n  .Deprecated("g")\n})\n',
+                      'assign("k", function(x) .Deprecated("g"), envir = topenv())\n',
+                      'm <- if (is.R()) function(x) .Deprecated("g") else function(x) x\n')
+  expect_setequal(sig$symbols, c("f", "h", "k", "m"))
+  # A variable in assign() gives no name.
+  expect_identical(.dep_signals('assign(nm, function(x) .Deprecated("g"))\n')$symbols, character(0L))
+  # A method keeps both names, wrapped or not.
+  sig <- .dep_signals('Loader <- R6Class("Loader", public = list(\n  run = memoise(function() .Deprecated("go"))))\n')
+  expect_identical(sig$symbols, "Loader$run")
+})
+
+test_that("setMethod() and its like give the generic wherever it stands in the call", {
+  sig <- .dep_signals(
+    'setMethod(signature = "A", f = "area", definition = function(x) .Deprecated("size"))\n',
+    'setGeneric(def = function(x) .Deprecated("size"), "edge")\n',
+    'setReplaceMethod(signature = "A", "width", function(x, value) .Defunct("size<-"))\n')
+  expect_setequal(sig$symbols, c("area", "edge", "width<-"))
+})
+
 test_that("a call in a function within a function marks the one the package defines", {
   sig <- .dep_signals('f <- function(x) {\n  warn <- function() .Deprecated("g")\n  sapply(x[, 1], function(i) warn())\n}\n')
   expect_identical(sig$symbols, "f")
@@ -521,9 +553,10 @@ test_that("lifecycle's calls name the function in `what`, and none where it is a
     'f <- function() lifecycle::deprecate_warn("1.0.0", "f()", "g()")\n',
     'lifecycle::deprecate_soft("2.0.0", "mypkg::bar()")\n',
     'h <- function(...) lifecycle::deprecate_stop(what = "h_old()", when = "2.0.0", ...)\n',
+    'spaced <- function() lifecycle::deprecate_warn("1.0", "p::spaced ()")\n',
     'half <- function(x, by) {\n  lifecycle::deprecate_warn("1.0", "half(by)")\n  lifecycle::deprecate_warn("1.0", "half(x = \'must be a number\')")\n}\n',
     'k <- function(x) lifecycle::deprecate_soft("1.0", paste0("k(", x, ")"))\n')
-  expect_setequal(sig$symbols, c("f", "bar", "h_old"))
+  expect_setequal(sig$symbols, c("f", "bar", "h_old", "spaced"))
   expect_true(sig$uses_lifecycle)
   expect_identical(.dep_signals('half <- function(x, by) lifecycle::deprecate_warn("1.0", "half(by)")\n'),
                    list(symbols = character(0L), uses_lifecycle = TRUE))
@@ -542,8 +575,10 @@ test_that("lifecycle's calls count without lifecycle:: where NAMESPACE imports t
 test_that("a file that is not UTF-8 is read, and one R cannot parse is passed over", {
   latin1 <- rawToChar(c(charToRaw("# caf"), as.raw(0xe9), charToRaw('\nf <- function() .Deprecated("g", msg = "caf'),
                         as.raw(0xe9), charToRaw('")\n')))
-  sig <- .dep_signals(latin1, 'g <- function( .Deprecated("h")\n', 'h <- function() .Deprecated("i")\n')
+  log <- capture.output(
+    sig <- .dep_signals(latin1, 'g <- function( .Deprecated("h")\n', 'h <- function() .Deprecated("i")\n'))
   expect_setequal(sig$symbols, c("f", "h"))
+  expect_identical(log, "  p 1.0: R/f2.R cannot be parsed, so its deprecation calls are not read")
 })
 
 test_that("deprecation_signals reads every file R reads as code, and no other", {

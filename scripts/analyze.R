@@ -111,14 +111,20 @@ analyze_version <- function(ctx) {
   if (is.name(f) || is.character(f)) as.character(f) else ""
 }
 
-# The name `e` gives to what it defines: that of `name <- value`, and the generic of
-# setGeneric(), setMethod() and setReplaceMethod(). NULL when it gives none.
+# The name `e` gives to what it defines: that of `name <- value` and assign(), and
+# the generic of setGeneric(), setMethod() and setReplaceMethod(), wherever it
+# stands in the call. NULL when it gives none.
 .defined_name <- function(e) {
   fn <- .called_fn(e)
-  if (length(e) < 3L || !(is.name(e[[2L]]) || is.character(e[[2L]]))) return(NULL)
-  name <- as.character(e[[2L]])
-  switch(fn, "<-" = , "=" = , "<<-" = , setGeneric = , setMethod = name,
-         setReplaceMethod = paste0(name, "<-"))
+  takes <- switch(fn, "<-" = , "=" = , "<<-" = "", assign = "x", setGeneric = "name",
+                  setMethod = , setReplaceMethod = "f")
+  if (is.null(takes) || length(e) < 3L) return(NULL)
+  given <- as.list(e)[-1L]
+  labels <- names(given) %||% rep("", length(given))
+  name <- given[c(which(labels == takes), which(labels == ""))[1L]][[1L]]
+  # A symbol in assign() is a variable that holds the name.
+  if (!is.character(name) && (fn == "assign" || !is.name(name))) return(NULL)
+  paste0(name, if (fn == "setReplaceMethod") "<-")
 }
 
 #' The deprecation calls in a piece of parsed code.
@@ -126,24 +132,28 @@ analyze_version <- function(ctx) {
 #' @param e     An expression from parse().
 #' @param owner The outermost function with a name whose body `e` stands in, or
 #'   NULL. A method in a list or a class goes by both names, as in Class$method.
-#' @param object The name a value that is no function is being given, or NULL.
+#' @param object The name being given to the value `e` stands in, or NULL. A
+#'   function wrapped where it is defined, as in f <- memoise(function() ...),
+#'   goes by it.
 #' @return A list of list(fn, call, owner), one per call.
 .deprecation_calls <- function(e, owner = NULL, object = NULL) {
   # all.names() is quick, so only the branches with such a call are walked.
   if (!is.call(e) ||
       !any(c(.BASE_DEPRECATIONS, .LIFECYCLE_DEPRECATIONS) %in% all.names(e))) return(NULL)
   fn <- .called_fn(e)
+  parts <- if (.is_function_code(e)) list(e[[3L]]) else Filter(is.call, as.list(e))
   if (is.null(owner)) {
     name <- .defined_name(e)
-    if (startsWith(fn, "set") || (length(e) == 3L && .is_function_code(e[[3L]]))) owner <- name
+    if (startsWith(fn, "set") || any(vapply(parts, .is_function_code, NA))) owner <- name
     else object <- name %||% object
   }
-  parts <- if (.is_function_code(e)) list(e[[3L]]) else Filter(is.call, as.list(e))
   labels <- names(parts) %||% rep("", length(parts))
   inner <- lapply(seq_along(parts), function(i) {
-    method <- if (is.null(owner) && !is.null(object) && nzchar(labels[[i]]) &&
-                  .is_function_code(parts[[i]])) paste0(object, "$", labels[[i]])
-    .deprecation_calls(parts[[i]], owner %||% method, object)
+    is_function <- .is_function_code(parts[[i]])
+    if (!is.null(object) && nzchar(labels[[i]]) && (is_function || fn == "list")) {
+      object <- paste0(object, "$", labels[[i]])
+    }
+    .deprecation_calls(parts[[i]], owner %||% if (is_function) object, object)
   })
   c(if (fn %in% c(.BASE_DEPRECATIONS, .LIFECYCLE_DEPRECATIONS))
       list(list(fn = fn, call = e, owner = owner)),
@@ -151,20 +161,22 @@ analyze_version <- function(ctx) {
 }
 
 # The function one deprecation call says is going, or NULL. For base R it is `old`
-# where that is a string, else the function the call stands in: the first argument
-# is the replacement. For lifecycle it is `what`, unless that names an argument;
-# made from sys.call(), it names the function the call stands in.
+# where that is a string and names one, else the function the call stands in: the
+# first argument is the replacement. For lifecycle it is `what`, unless that names
+# an argument; made from sys.call(), it names the function the call stands in.
 .deprecated_fn <- function(d) {
   base <- d$fn %in% .BASE_DEPRECATIONS
   takes <- if (base) function(new, package, msg, old) NULL else function(when, what, ...) NULL
   given <- d$call[!as.character(d$call) %in% "..."]
   args <- .retry_after_time_limit(as.list(match.call(takes, given)), error = function(e) list())
-  if (base) return(if (is.character(args[["old"]])) args[["old"]] else d$owner)
+  bare <- function(x) gsub("^[[:alnum:].]+:::?|`|\\s*\\(\\)$", "", x)
+  if (base) {
+    old <- if (is.character(args[["old"]])) bare(args[["old"]]) else ""
+    return(if (nzchar(old) && !grepl("[[:space:]()='\"]", old)) old else d$owner)
+  }
   what <- args[["what"]]
   if ("sys.call" %in% all.names(what)) return(d$owner)
-  if (is.character(what) && grepl("^[^(]+\\(\\)$", what)) {
-    gsub("^[[:alnum:].]+:::?|`|\\(\\)$", "", what)
-  }
+  if (is.character(what) && grepl("^[^(]+\\(\\)$", what)) bare(what)
 }
 
 #' The functions the R code of a package version marks as going.
@@ -188,9 +200,14 @@ deprecation_signals <- function(ctx) {
     content <- ctx$read(f)
     if (!grepl(marks, content, perl = TRUE, useBytes = TRUE)) return(NULL)
     if (!validUTF8(content)) content <- iconv(content, "latin1", "UTF-8")
-    code <- .retry_after_time_limit(parse(text = content, keep.source = FALSE, encoding = "UTF-8"),
-                                    error = function(e) NULL)
-    unlist(lapply(code, .deprecation_calls), recursive = FALSE)
+    .retry_after_time_limit(
+      unlist(lapply(parse(text = content, keep.source = FALSE, encoding = "UTF-8"),
+                    .deprecation_calls), recursive = FALSE),
+      error = function(e) {
+        cat(sprintf("  %s %s: %s cannot be parsed, so its deprecation calls are not read\n",
+                    ctx$package, ctx$version, f))
+        NULL
+      })
   }), recursive = FALSE)
   if (!grepl("lifecycle", ctx$read("NAMESPACE"), fixed = TRUE, useBytes = TRUE)) {
     calls <- Filter(function(d) d$fn %in% .BASE_DEPRECATIONS || is.call(d$call[[1L]]), calls)

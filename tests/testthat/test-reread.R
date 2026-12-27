@@ -341,6 +341,79 @@ test_that("a package that cannot be read for its deprecated functions stays with
     'SELECT cold_removal_rate r FROM "%s" WHERE version = \'1.10\'', SUMMARY_TABLE))$r))
 })
 
+test_that("a repository without version tags is parked like one that cannot be fetched", {
+  root <- .rr_sources(list(plain = list("export(a)", "export(a, b)", "export(a)")))
+  .rr_stub(.RR_NEW)
+  out <- withr::local_tempdir()
+  .vs_run(out, root, c(plain = "1.10"))
+  .vs_exec(out, "UPDATE cran_version_state SET rows_generation = 2")
+  before <- .vst_state(out, "plain")
+  for (v in c("1.0", "1.9", "1.10")) .vst_git(file.path(root, "plain.git"), "tag", "-d", v)
+  for (i in seq_len(MAX_CLONE_FAILURES)) {
+    log <- attr(.vs_run(out, root, c(plain = "1.10")), "log")
+    expect_identical(.rr_status(out)$shard_failures, 1L)
+    expect_true(any(grepl("FAIL plain: clone .*the repository has no version tags", log)))
+  }
+  .vs_run(out, root, c(plain = "1.10"))
+  expect_identical(.rr_status(out)$n_shard, 0L)
+  expect_identical(.rr_status(out)$parked$fetch, 1L)
+  expect_identical(.vst_state(out, "plain"), before)
+})
+
+# What a run says is still to be read for its deprecated functions.
+.rr_queue_line <- function(out, root, latest) {
+  .local_global("WORK_DIR", withr::local_tempdir())
+  .local_global("ANALYSIS_CORES", 1L)
+  io <- list(
+    package_list = function() data.frame(package = names(latest), latest_version = unname(latest)),
+    clone = function(pkg, dest) clone_package(pkg, dest, base = root))
+  capture.output(said <- capture_messages(suppressWarnings(run_update(io, out))))
+  trimws(sub("^packages to re-read for their deprecated functions:", "",
+             grep("their deprecated functions:", said, value = TRUE)))
+}
+
+test_that("the log counts the packages still to read, one that failed in this run included, and the parked", {
+  spaces <- list("export(a)", "export(a, b)", "export(a)")
+  root <- .rr_sources(list(gone = spaces, plain = spaces))
+  .rr_stub(.RR_NEW)
+  latest <- c(gone = "1.10", plain = "1.10")
+  out <- withr::local_tempdir()
+  .vs_run(out, root, latest)
+  .vs_exec(out, "UPDATE cran_version_state SET rows_generation = 2")
+  file.rename(file.path(root, "gone.git"), file.path(root, "taken-away.git"))
+  in_run <- function(id) {
+    withr::with_envvar(c(PIPELINE_RUN_ID = id), .rr_queue_line(out, root, latest))
+  }
+  expect_identical(in_run("r1"), "2, and 0 parked")
+  # The next shard of the same run leaves `gone` for a later run.
+  expect_identical(in_run("r1"), "1, and 0 parked")
+  expect_identical(.rr_status(out)$n_shard, 0L)
+  for (i in seq_len(MAX_CLONE_FAILURES - 1L)) in_run(paste0("again", i))
+  expect_identical(in_run("last"), "0, and 1 parked")
+})
+
+test_that("a package with a call and no state row has no figures, and is not queued", {
+  root <- .rr_sources(list(plain = list("export(a)", "export(a, b)", "export(a)")))
+  .rr_stub(.RR_NEW)
+  out <- withr::local_tempdir()
+  .vs_run(out, root, c(plain = "1.10"))
+  figures <- function() {
+    .vst_query(out, sprintf(paste(
+      "SELECT cold_removal_rate rate, deprecation_infrastructure_maturity maturity",
+      'FROM "%s" WHERE version = \'1.10\''), SUMMARY_TABLE))
+  }
+  .vs_exec(out, sprintf('ALTER TABLE "%s" ADD COLUMN n_deprecated_functions INTEGER DEFAULT 0',
+                        SUMMARY_TABLE))
+  .vs_exec(out, "DELETE FROM cran_version_state")
+  .vs_run(out, root, c(plain = "1.10"))
+  expect_identical(figures(), data.frame(rate = 0, maturity = 2L))
+  .vs_exec(out, sprintf('UPDATE "%s" SET n_deprecated_functions = 1 WHERE version != \'1.0\'',
+                        SUMMARY_TABLE))
+  .vs_run(out, root, c(plain = "1.10"))
+  expect_identical(.rr_status(out)$n_shard, 0L)
+  expect_identical(figures(), data.frame(rate = NA_real_, maturity = NA_integer_))
+})
+
 test_that("a rate over nothing but patterns goes, and one over a name stays", {
   con <- open_or_init_db(withr::local_tempfile(fileext = ".db"))
   on.exit(DBI::dbDisconnect(con), add = TRUE)

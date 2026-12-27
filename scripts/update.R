@@ -888,6 +888,17 @@
       ORDER BY v.package', VERSION_STATE_TABLE, SUMMARY_TABLE, counted))$package
 }
 
+# Packages the analyzer counts a deprecation call for and that have no state row:
+# nothing says which rules made their figures. A package that cannot be read is one.
+.unrecorded_deprecations <- function(con) {
+  if (!all(c(SUMMARY_TABLE, VERSION_STATE_TABLE) %in% DBI::dbListTables(con)) ||
+      !"n_deprecated_functions" %in% DBI::dbListFields(con, SUMMARY_TABLE)) return(character(0L))
+  DBI::dbGetQuery(con, sprintf(
+    'SELECT DISTINCT package FROM "%s"
+      WHERE n_deprecated_functions > 0 AND package NOT IN (SELECT package FROM "%s")',
+    SUMMARY_TABLE, VERSION_STATE_TABLE))$package
+}
+
 # Whether the summary table has the two figures made from those names.
 .has_deprecation_figures <- function(con) {
   SUMMARY_TABLE %in% DBI::dbListTables(con) &&
@@ -895,8 +906,8 @@
           DBI::dbListFields(con, SUMMARY_TABLE))
 }
 
-# Take back the two figures made from the names of the deprecated functions, for
-# packages still to be read again: a wrong one would look like the right ones beside it.
+# Take back the two figures made from the names of the deprecated functions, where
+# the old names made them: a wrong one would look like the right ones beside it.
 .withdraw_deprecation_figures <- function(con, pkgs) {
   if (length(pkgs) == 0L || !.has_deprecation_figures(con)) return(0L)
   DBI::dbWithTransaction(con, sum(DBI::dbExecute(con, sprintf(
@@ -1720,9 +1731,12 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
     # empty list could not be fetched, and starts nothing.
     message(sprintf("rates over nothing but patterns cleared: %d", .drop_pattern_rates(con)))
     misnamed <- .deprecations_todo(con)
-    .withdraw_deprecation_figures(con, misnamed)
+    .withdraw_deprecation_figures(con, c(misnamed, .unrecorded_deprecations(con)))
+    # The sign that the re-read is over, so one that failed in this run counts.
+    n_parked <- sum(misnamed %in% perm_fail_pkgs)
+    message(sprintf("packages to re-read for their deprecated functions: %d, and %d parked",
+                    length(misnamed) - n_parked, n_parked))
     misnamed <- if (n_universe > 0L) setdiff(misnamed, skip_pkgs) else character(0L)
-    message(sprintf("packages to re-read for their deprecated functions: %d", length(misnamed)))
     todo_pkgs <- unique(c(todo_pkgs, unlisted, misnamed))
   }
 
@@ -1864,6 +1878,10 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
       return(.fail(.classify_failure(err, .elapsed()),
                    if (is.null(err)) "analyze_package returned nothing"
                    else conditionMessage(err)))
+    }
+    # Nothing was read and nothing skipped: that is no better than no clone.
+    if (NROW(res$summary) + NROW(res$skip$plan) == 0L) {
+      return(.fail("clone", "the repository has no version tags"))
     }
     el <- .elapsed()
     .done(TRUE, "ok", nrow(res$summary), el)

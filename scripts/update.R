@@ -871,6 +871,45 @@
                   sentinel = "datasets_scanned", latest_only = TRUE)
 }
 
+#' Packages with a deprecation call in a version whose rows are from before
+#' ROWS_GENERATION 3, which took the name of the replacement for the deprecated
+#' function's. The rows of every other package say the same under both.
+.deprecations_todo <- function(con) {
+  if (!all(c(SUMMARY_TABLE, VERSION_STATE_TABLE) %in% DBI::dbListTables(con))) return(character(0L))
+  # The analyzer's count also has the calls the older reader did not see.
+  counted <- if ("n_deprecated_functions" %in% DBI::dbListFields(con, SUMMARY_TABLE)) {
+    " OR s.n_deprecated_functions > 0"
+  } else ""
+  DBI::dbGetQuery(con, sprintf(
+    'SELECT DISTINCT v.package FROM "%s" v
+       JOIN "%s" s ON s.package = v.package AND s.version = v.version
+      WHERE COALESCE(v.rows_generation, 1) < 3
+        AND (v.deprecated <> \'[]\' OR v.uses_lifecycle = 1%s)
+      ORDER BY v.package', VERSION_STATE_TABLE, SUMMARY_TABLE, counted))$package
+}
+
+# Take back the two figures made from the names of the deprecated functions, for
+# packages still to be read again: a wrong one would look like the right ones beside it.
+.withdraw_deprecation_figures <- function(con, pkgs) {
+  if (length(pkgs) == 0L) return(0L)
+  DBI::dbWithTransaction(con, sum(DBI::dbExecute(con, sprintf(
+    'UPDATE "%s" SET cold_removal_rate = NULL, deprecation_infrastructure_maturity = NULL
+      WHERE package = ? AND (cold_removal_rate IS NOT NULL OR
+                             deprecation_infrastructure_maturity IS NOT NULL)', SUMMARY_TABLE),
+    params = list(pkgs))))
+}
+
+# Clear cold_removal_rate where only patterns ever left NAMESPACE. Rows from before
+# that rule have a 1 there; the versions need no reading for it.
+.drop_pattern_rates <- function(con) {
+  if (!SUMMARY_TABLE %in% DBI::dbListTables(con)) return(0L)
+  DBI::dbExecute(con, sprintf(
+    'UPDATE "%s" SET cold_removal_rate = NULL
+      WHERE cold_removal_rate IS NOT NULL AND package NOT IN (
+        SELECT a.package FROM "%s" a, json_each(a.exports_removed) e
+         WHERE e.value NOT LIKE \'pattern:%%\')', SUMMARY_TABLE, "cran_api_history"))
+}
+
 #' Clear the dataset-scan marker on rows produced by a build outside the running
 #' build's output class (.analyzer_output_class).
 #'
@@ -1670,7 +1709,14 @@ run_update <- function(io, out_dir, shard_size = SHARD_SIZE, force_full = FALSE,
     # output class, or parked when its repository is gone too.
     unlisted <- .unlisted_todo(con, universe$package, c(skip_pkgs, unread_pkgs))
     message(sprintf("packages no longer listed to re-read: %d", length(unlisted)))
-    todo_pkgs <- c(todo_pkgs, unlisted)
+    # After them, the packages whose deprecated functions have the wrong names. An
+    # empty list could not be fetched, and starts nothing.
+    message(sprintf("rates over nothing but patterns cleared: %d", .drop_pattern_rates(con)))
+    misnamed <- .deprecations_todo(con)
+    .withdraw_deprecation_figures(con, misnamed)
+    misnamed <- if (n_universe > 0L) setdiff(misnamed, skip_pkgs) else character(0L)
+    message(sprintf("packages to re-read for their deprecated functions: %d", length(misnamed)))
+    todo_pkgs <- unique(c(todo_pkgs, unlisted, misnamed))
   }
 
   # Take the first shard_size packages from the to-do list (deterministic order).

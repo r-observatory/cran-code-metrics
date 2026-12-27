@@ -248,3 +248,97 @@ test_that("a NAMESPACE that is not UTF-8, or a name in backticks, shows no expor
   for (p in c("latin", "ticks")) expect_identical(.rr_api(out, p), same, info = p)
   expect_identical(.rr_api(out, "ticked")[[1L]]$exports_removed, c("[]", "[]", '["pattern:^z"]'))
 })
+
+# ---- The names of the deprecated functions -------------------------------------
+
+test_that("the packages to read for their deprecated functions are those with a call and older rows", {
+  con <- open_or_init_db(withr::local_tempfile(fileext = ".db"))
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  expect_identical(.deprecations_todo(con), character(0L))
+  state <- data.frame(
+    package = c("counted", "done", "lifecycle", "named", "named", "none", "null"),
+    version = c("1.0", "1.0", "1.0", "1.0", "1.1", "1.0", "1.0"),
+    deprecated = c("[]", '["f"]', "[]", '["f"]', "[]", "[]", '["f"]'),
+    uses_lifecycle = c(0L, 1L, 1L, 0L, 0L, 0L, 0L),
+    rows_generation = c(2L, 3L, 2L, 2L, 2L, 2L, NA))
+  DBI::dbAppendTable(con, VERSION_STATE_TABLE, state)
+  rows <- state[c("package", "version")]
+  DBI::dbWriteTable(con, SUMMARY_TABLE, rows)
+  want <- c("lifecycle", "named", "null")
+  expect_identical(.deprecations_todo(con), want)
+  # The analyzer counts the functions with a call whose first argument has no quotes.
+  rows$n_deprecated_functions <- c(1L, 1L, 0L, 0L, 0L, 0L, NA)
+  DBI::dbWriteTable(con, SUMMARY_TABLE, rows, overwrite = TRUE)
+  expect_identical(.deprecations_todo(con), c("counted", want))
+})
+
+test_that("packages with a deprecation call are read again once, and have no figures from the old names", {
+  spaces <- list("export(a)", "export(a, b)", "export(a)")
+  root <- .rr_sources(list(early = spaces, late = spaces, quiet = list("export(a)")))
+  .rr_stub(.RR_NEW)
+  latest <- c(early = "1.10", late = "1.10", quiet = "1.0")
+  out <- withr::local_tempdir()
+  .vs_run(out, root, latest)
+  full <- .vs_copy(out)
+  # The rows as they were: b is .Deprecated("a") in 1.9 and gone from 1.10.
+  .vs_exec(out, c(
+    "UPDATE cran_version_state SET rows_generation = 2",
+    "UPDATE cran_version_state SET deprecated = '[\"a\"]' WHERE version != '1.0'",
+    sprintf('UPDATE "%s" SET cold_removal_rate = 1 WHERE version = \'1.10\'', SUMMARY_TABLE)))
+  figures <- function() {
+    .vst_query(out, sprintf(paste(
+      "SELECT cold_removal_rate rate, deprecation_infrastructure_maturity maturity",
+      'FROM "%s" WHERE latest_release_date IS NOT NULL ORDER BY package'), SUMMARY_TABLE))
+  }
+
+  # A list that could not be fetched starts nothing.
+  .vs_run(out, root, latest[0L], shard_size = 1L)
+  expect_identical(.rr_status(out)$n_shard, 0L)
+
+  # `late` has left CRAN's list.
+  listed <- latest[c("early", "quiet")]
+  .vs_run(out, root, listed, shard_size = 1L)
+  expect_identical(.rr_status(out)[c("n_shard", "n_remaining")], list(n_shard = 1L, n_remaining = 1L))
+  expect_false(.rr_status(out)$bootstrap_complete)
+  expect_identical(figures(), data.frame(rate = c(0, NA, NA), maturity = c(2L, NA, 0L)))
+  .vs_run(out, root, listed, shard_size = 1L)
+  expect_identical(figures(), data.frame(rate = c(0, 0, NA), maturity = c(2L, 2L, 0L)))
+  for (p in c("early", "late")) expect_identical(.vs_rows(out, p), .vs_rows(full, p), info = p)
+
+  # `quiet` has no such call: its rows stand, and nothing is left to do.
+  expect_identical(.vst_state(out, "quiet")$rows_generation, 2L)
+  .vs_run(out, root, listed)
+  expect_identical(.rr_status(out)[c("n_shard", "n_remaining")], list(n_shard = 0L, n_remaining = 0L))
+  expect_false(.rr_status(out)$changed)
+})
+
+test_that("a package that cannot be read for its deprecated functions stays without the figures", {
+  root <- .rr_sources(list(plain = list("export(a)", "export(a, b)", "export(a)")))
+  .rr_stub(.RR_NEW)
+  out <- withr::local_tempdir()
+  .vs_run(out, root, c(plain = "1.10"))
+  .vs_exec(out, "UPDATE cran_version_state SET rows_generation = 2")
+  file.rename(file.path(root, "plain.git"), file.path(root, "taken-away.git"))
+  for (i in seq_len(MAX_CLONE_FAILURES)) .vs_run(out, root, c(plain = "1.10"))
+  .vs_run(out, root, c(plain = "1.10"))
+  expect_identical(.rr_status(out)$n_shard, 0L)
+  expect_identical(.rr_status(out)$parked$fetch, 1L)
+  expect_true(is.na(.vst_query(out, sprintf(
+    'SELECT cold_removal_rate r FROM "%s" WHERE version = \'1.10\'', SUMMARY_TABLE))$r))
+})
+
+test_that("a rate over nothing but patterns goes, and one over a name stays", {
+  con <- open_or_init_db(withr::local_tempfile(fileext = ".db"))
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  expect_identical(.drop_pattern_rates(con), 0L)
+  pkgs <- c("both", "named", "pattern")
+  DBI::dbWriteTable(con, SUMMARY_TABLE,
+                    data.frame(package = pkgs, version = "1.1", cold_removal_rate = 1))
+  DBI::dbAppendTable(con, "cran_api_history", data.frame(
+    package = pkgs, version = "1.1", exports_added = "[]",
+    exports_removed = c('["pattern:^a","b"]', '["b"]', '["pattern:^a"]'), n_exports = 0L))
+  expect_identical(.drop_pattern_rates(con), 1L)
+  expect_identical(DBI::dbGetQuery(con, sprintf('SELECT cold_removal_rate r FROM "%s" ORDER BY package',
+                                                SUMMARY_TABLE))$r, c(1, 1, NA))
+  expect_identical(.drop_pattern_rates(con), 0L)
+})

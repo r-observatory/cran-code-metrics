@@ -312,6 +312,20 @@ test_that("packages with a deprecation call are read again once, and have no fig
   expect_false(.rr_status(out)$changed)
 })
 
+test_that("a version whose tag is gone leaves the queue for the deprecated functions", {
+  root <- .rr_sources(list(plain = list("export(a)", "export(a, b)", "export(a)")))
+  .rr_stub(.RR_NEW)
+  out <- withr::local_tempdir()
+  .vs_run(out, root, c(plain = "1.10"))
+  .vs_exec(out, "UPDATE cran_version_state SET rows_generation = 2")
+  .vst_git(file.path(root, "plain.git"), "tag", "-d", "1.9")
+  .vs_run(out, root, c(plain = "1.10"))
+  expect_identical(.rr_status(out)$n_shard, 1L)
+  expect_identical(.vst_state(out, "plain")$rows_generation, c(3L, 3L))
+  .vs_run(out, root, c(plain = "1.10"))
+  expect_identical(.rr_status(out)[c("n_shard", "n_remaining")], list(n_shard = 0L, n_remaining = 0L))
+})
+
 test_that("a package that cannot be read for its deprecated functions stays without the figures", {
   root <- .rr_sources(list(plain = list("export(a)", "export(a, b)", "export(a)")))
   .rr_stub(.RR_NEW)

@@ -301,6 +301,31 @@ test_that("cold_removal_rate is 0.5 when half the removals had prior deprecation
   expect_equal(res$cold_removal_rate[2L], 0.5)
 })
 
+# The rate of a package whose versions remove `removed`, one JSON array each, and
+# whose versions before the last mark `marked` as deprecated.
+.xv_rate <- function(removed, marked) {
+  n <- length(removed)
+  v <- sprintf("%d.0.0", seq_len(n))
+  res <- add_cross_version_metrics(
+    data.frame(package = "p", version = v, stringsAsFactors = FALSE),
+    data.frame(package = "p", version = v, exports_added = "[]", exports_removed = removed,
+               n_exports = 1L, stringsAsFactors = FALSE),
+    lapply(marked, function(s) list(symbols = s, uses_lifecycle = FALSE)))
+  res$cold_removal_rate[[n]]
+}
+
+test_that("only a mark in the version just before a removal counts for cold_removal_rate", {
+  gone <- c("[]", "[]", '["foo"]')
+  expect_identical(.xv_rate(gone, list(character(0L), "foo")), 0)
+  expect_identical(.xv_rate(gone, list("foo", "foo")), 0)
+  expect_identical(.xv_rate(gone, list("foo", character(0L))), 1)
+})
+
+test_that("a pattern that left NAMESPACE is no removed export for cold_removal_rate", {
+  expect_identical(.xv_rate(c("[]", '["pattern:^[a-z]+"]'), list(character(0L))), NA_real_)
+  expect_identical(.xv_rate(c("[]", '["pattern:^[a-z]+","foo"]'), list("foo")), 0)
+})
+
 # ---------------------------------------------------------------------------
 # 7. deprecation_infrastructure_maturity
 # ---------------------------------------------------------------------------

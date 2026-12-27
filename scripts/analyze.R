@@ -446,8 +446,9 @@ deprecation_signals <- function(ctx) {
 #'                                       across all consecutive-version transitions
 #'   authors_added_later                 integer distinct author identities
 #'                                       present in a later version but not the first
-#'   cold_removal_rate                   numeric fraction of removed exports with
-#'                                       no prior deprecation signal; NA if no removals
+#'   cold_removal_rate                   numeric fraction of the exports removed by
+#'                                       name that the version just before did not
+#'                                       mark as deprecated; NA if none was removed
 #'   deprecation_infrastructure_maturity integer 0/1/2 (0=none, 1=base, 2=lifecycle)
 #'
 #' @param summary_df       data.frame; one row per version, oldest first.
@@ -604,6 +605,8 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
       idx          <- match(versions[i], api_df$version)
       removed_json <- if (!is.na(idx)) api_df$exports_removed[idx] else "[]"
       removed      <- .xv_json_to_chr(removed_json)
+      # A pattern names no function, so none can have been marked.
+      removed      <- removed[!startsWith(removed, "pattern:")]
       if (length(removed) > 0L) {
         prior_syms     <- dep_sig_at(i - 1L)$symbols
         total_removals <- total_removals + length(removed)

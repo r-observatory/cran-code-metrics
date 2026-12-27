@@ -98,61 +98,122 @@ analyze_version <- function(ctx) {
 
 # ---- Cross-version helpers -----------------------------------------------
 
-#' Detect deprecation signals in R source files of a package version.
+# The calls that say a function is going, of base R and of lifecycle.
+.BASE_DEPRECATIONS      <- c(".Deprecated", ".Defunct")
+.LIFECYCLE_DEPRECATIONS <- c("deprecate_soft", "deprecate_warn", "deprecate_stop")
+
+.is_function_code <- function(e) is.call(e) && identical(e[[1L]], quote(`function`))
+
+# The function a call names, without pkg::, or "" where another expression stands there.
+.called_fn <- function(e) {
+  f <- e[[1L]]
+  if (is.call(f) && (identical(f[[1L]], quote(`::`)) || identical(f[[1L]], quote(`:::`)))) f <- f[[3L]]
+  if (is.name(f) || is.character(f)) as.character(f) else ""
+}
+
+# The name `e` gives to what it defines: that of `name <- value` and assign(), and
+# the generic of setGeneric(), setMethod() and setReplaceMethod(), wherever it
+# stands in the call. NULL when it gives none.
+.defined_name <- function(e) {
+  fn <- .called_fn(e)
+  takes <- switch(fn, "<-" = , "=" = , "<<-" = "", assign = "x", setGeneric = "name",
+                  setMethod = , setReplaceMethod = "f")
+  if (is.null(takes) || length(e) < 3L) return(NULL)
+  given <- as.list(e)[-1L]
+  labels <- names(given) %||% rep("", length(given))
+  name <- given[c(which(labels == takes), which(labels == ""))[1L]][[1L]]
+  # A symbol in assign() is a variable that holds the name.
+  if (!is.character(name) && (fn == "assign" || !is.name(name))) return(NULL)
+  paste0(name, if (fn == "setReplaceMethod") "<-")
+}
+
+#' The deprecation calls in a piece of parsed code.
 #'
-#' Scans the files R reads as code (R_SOURCE_RE) for:
-#'   .Deprecated("sym") / .Defunct("sym")  -- extracts the first quoted argument
-#'   lifecycle::deprecate_warn/soft/stop   -- marks uses_lifecycle TRUE and
-#'                                            extracts the "what" symbol
+#' @param e     An expression from parse().
+#' @param owner The outermost function with a name whose body `e` stands in, or
+#'   NULL. A method in a list or a class goes by both names, as in Class$method.
+#' @param object The name being given to the value `e` stands in, or NULL. A
+#'   function wrapped where it is defined, as in f <- memoise(function() ...),
+#'   goes by it.
+#' @return A list of list(fn, call, owner), one per call.
+.deprecation_calls <- function(e, owner = NULL, object = NULL) {
+  # all.names() is quick, so only the branches with such a call are walked.
+  if (!is.call(e) ||
+      !any(c(.BASE_DEPRECATIONS, .LIFECYCLE_DEPRECATIONS) %in% all.names(e))) return(NULL)
+  fn <- .called_fn(e)
+  parts <- if (.is_function_code(e)) list(e[[3L]]) else Filter(is.call, as.list(e))
+  if (is.null(owner)) {
+    name <- .defined_name(e)
+    if (startsWith(fn, "set") || any(vapply(parts, .is_function_code, NA))) owner <- name
+    else object <- name %||% object
+  }
+  labels <- names(parts) %||% rep("", length(parts))
+  inner <- lapply(seq_along(parts), function(i) {
+    is_function <- .is_function_code(parts[[i]])
+    if (!is.null(object) && nzchar(labels[[i]]) && (is_function || fn == "list")) {
+      object <- paste0(object, "$", labels[[i]])
+    }
+    .deprecation_calls(parts[[i]], owner %||% if (is_function) object, object)
+  })
+  c(if (fn %in% c(.BASE_DEPRECATIONS, .LIFECYCLE_DEPRECATIONS))
+      list(list(fn = fn, call = e, owner = owner)),
+    unlist(inner, recursive = FALSE))
+}
+
+# The function one deprecation call says is going, or NULL. For base R it is `old`
+# where that is a string and names one, else the function the call stands in: the
+# first argument is the replacement. For lifecycle it is `what`, unless that names
+# an argument; made from sys.call(), it names the function the call stands in.
+.deprecated_fn <- function(d) {
+  base <- d$fn %in% .BASE_DEPRECATIONS
+  takes <- if (base) function(new, package, msg, old) NULL else function(when, what, ...) NULL
+  given <- d$call[!as.character(d$call) %in% "..."]
+  args <- .retry_after_time_limit(as.list(match.call(takes, given)), error = function(e) list())
+  bare <- function(x) gsub("^[[:alnum:].]+:::?|`|\\s*\\(\\)$", "", x)
+  if (base) {
+    old <- if (is.character(args[["old"]])) bare(args[["old"]]) else ""
+    return(if (nzchar(old) && !grepl("[[:space:]()='\"]", old)) old else d$owner)
+  }
+  what <- args[["what"]]
+  if ("sys.call" %in% all.names(what)) return(d$owner)
+  if (is.character(what) && grepl("^[^(]+\\(\\)$", what)) bare(what)
+}
+
+#' The functions the R code of a package version marks as going.
+#'
+#' Reads the calls of .Deprecated(), .Defunct() and lifecycle's deprecate_soft(),
+#' deprecate_warn() and deprecate_stop() in the files R reads as code
+#' (R_SOURCE_RE), with R's own parser, so nothing in a comment or a string counts.
+#' A lifecycle call counts with lifecycle:: before it, or where NAMESPACE imports
+#' from lifecycle.
 #'
 #' This is NOT a per-version metric; it is called inside the analyze_package
 #' loop and its results kept in a parallel series for add_cross_version_metrics.
 #'
 #' @param ctx A context environment from build_context().
 #' @return Named list:
-#'   $symbols      character vector of symbol names in deprecation calls
-#'   $uses_lifecycle logical; TRUE when any lifecycle:: deprecation is found
+#'   $symbols      character vector of the deprecated functions (.deprecated_fn)
+#'   $uses_lifecycle logical; TRUE when any of lifecycle's calls is found
 deprecation_signals <- function(ctx) {
-  r_files        <- ctx$find(R_SOURCE_RE)
-  symbols        <- character(0L)
-  uses_lifecycle <- FALSE
-
-  for (f in r_files) {
+  marks <- paste0("\\Q", c(.BASE_DEPRECATIONS, .LIFECYCLE_DEPRECATIONS), "\\E", collapse = "|")
+  calls <- unlist(lapply(ctx$find(R_SOURCE_RE), function(f) {
     content <- ctx$read(f)
-    if (!nzchar(content)) next
-
-    # .Deprecated("sym") or .Defunct("sym"): capture first quoted argument
-    dep_pattern <- '\\.(?:Deprecated|Defunct)\\s*\\(\\s*["\']([^"\']+)["\']'
-    dep_matches <- regmatches(content,
-                              gregexpr(dep_pattern, content, perl = TRUE))[[1L]]
-    for (m in dep_matches) {
-      qm <- regexpr('["\']([^"\']+)["\']', m, perl = TRUE)
-      if (qm == -1L) next
-      cs <- attr(qm, "capture.start")[[1L]]
-      cl <- attr(qm, "capture.length")[[1L]]
-      symbols <- c(symbols, substring(m, cs, cs + cl - 1L))
-    }
-
-    # lifecycle::deprecate_warn / _soft / _stop
-    if (grepl("lifecycle::deprecate_(?:warn|soft|stop)", content, perl = TRUE)) {
-      uses_lifecycle <- TRUE
-      # Match calls with at least two arguments; capture up to and including
-      # the second quoted argument (the "what" parameter)
-      lc_pattern <- 'lifecycle::deprecate_(?:warn|soft|stop)\\s*\\([^,\n]+,\\s*["\'][^"\']+["\']'
-      lc_matches <- regmatches(content,
-                               gregexpr(lc_pattern, content, perl = TRUE))[[1L]]
-      for (m in lc_matches) {
-        all_q <- regmatches(m, gregexpr('["\'][^"\']+["\']', m, perl = TRUE))[[1L]]
-        if (length(all_q) < 2L) next
-        what <- substr(all_q[2L], 2L, nchar(all_q[2L]) - 1L)
-        what <- sub("^[^:]+::", "", what, perl = TRUE)  # strip pkg:: prefix
-        what <- sub("\\(\\)$",   "", what, perl = TRUE)  # strip trailing ()
-        if (nzchar(what)) symbols <- c(symbols, what)
-      }
-    }
+    if (!grepl(marks, content, perl = TRUE, useBytes = TRUE)) return(NULL)
+    if (!validUTF8(content)) content <- iconv(content, "latin1", "UTF-8")
+    .retry_after_time_limit(
+      unlist(lapply(parse(text = content, keep.source = FALSE, encoding = "UTF-8"),
+                    .deprecation_calls), recursive = FALSE),
+      error = function(e) {
+        cat(sprintf("  %s %s: %s cannot be parsed, so its deprecation calls are not read\n",
+                    ctx$package, ctx$version, f))
+        NULL
+      })
+  }), recursive = FALSE)
+  if (!grepl("lifecycle", ctx$read("NAMESPACE"), fixed = TRUE, useBytes = TRUE)) {
+    calls <- Filter(function(d) d$fn %in% .BASE_DEPRECATIONS || is.call(d$call[[1L]]), calls)
   }
-
-  list(symbols = unique(symbols), uses_lifecycle = uses_lifecycle)
+  list(symbols = unique(as.character(unlist(lapply(calls, .deprecated_fn)))),
+       uses_lifecycle = any(vapply(calls, `[[`, "", "fn") %in% .LIFECYCLE_DEPRECATIONS))
 }
 
 
@@ -404,8 +465,9 @@ deprecation_signals <- function(ctx) {
 #'                                       across all consecutive-version transitions
 #'   authors_added_later                 integer distinct author identities
 #'                                       present in a later version but not the first
-#'   cold_removal_rate                   numeric fraction of removed exports with
-#'                                       no prior deprecation signal; NA if no removals
+#'   cold_removal_rate                   numeric fraction of the exports removed by
+#'                                       name that the version just before did not
+#'                                       mark as deprecated; NA if none was removed
 #'   deprecation_infrastructure_maturity integer 0/1/2 (0=none, 1=base, 2=lifecycle)
 #'
 #' @param summary_df       data.frame; one row per version, oldest first.
@@ -562,6 +624,8 @@ add_cross_version_metrics <- function(summary_df, api_df, deprecation_series,
       idx          <- match(versions[i], api_df$version)
       removed_json <- if (!is.na(idx)) api_df$exports_removed[idx] else "[]"
       removed      <- .xv_json_to_chr(removed_json)
+      # A pattern names no function, so none can have been marked.
+      removed      <- removed[!startsWith(removed, "pattern:")]
       if (length(removed) > 0L) {
         prior_syms     <- dep_sig_at(i - 1L)$symbols
         total_removals <- total_removals + length(removed)

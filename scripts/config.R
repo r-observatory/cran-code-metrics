@@ -275,7 +275,7 @@ VERSION_STATE_TABLE <- "cran_version_state"
 
 # A pull request that changes the rows R writes for one version bumps this and
 # regenerates tests/testthat/fixtures/rows-golden.json.
-ROWS_GENERATION <- 2L
+ROWS_GENERATION <- 3L
 
 # Read only the stored versions whose rows are not current, unless VERSION_SKIP is
 # 0, false, off or no, in any case. Any other value, empty included, leaves it on.

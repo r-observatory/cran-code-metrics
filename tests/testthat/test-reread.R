@@ -345,9 +345,15 @@ test_that("a rate over nothing but patterns goes, and one over a name stays", {
   con <- open_or_init_db(withr::local_tempfile(fileext = ".db"))
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   expect_identical(.drop_pattern_rates(con), 0L)
+  # Rows from before the two figures have nothing to take back.
+  DBI::dbWriteTable(con, SUMMARY_TABLE, data.frame(package = "old", version = "1.0"))
+  expect_identical(.drop_pattern_rates(con), 0L)
+  expect_identical(.withdraw_deprecation_figures(con, "old"), 0L)
+  DBI::dbRemoveTable(con, SUMMARY_TABLE)
   pkgs <- c("both", "named", "pattern")
   DBI::dbWriteTable(con, SUMMARY_TABLE,
-                    data.frame(package = pkgs, version = "1.1", cold_removal_rate = 1))
+                    data.frame(package = pkgs, version = "1.1", cold_removal_rate = 1,
+                               deprecation_infrastructure_maturity = 0L))
   DBI::dbAppendTable(con, "cran_api_history", data.frame(
     package = pkgs, version = "1.1", exports_added = "[]",
     exports_removed = c('["pattern:^a","b"]', '["b"]', '["pattern:^a"]'), n_exports = 0L))

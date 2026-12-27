@@ -888,10 +888,17 @@
       ORDER BY v.package', VERSION_STATE_TABLE, SUMMARY_TABLE, counted))$package
 }
 
+# Whether the summary table has the two figures made from those names.
+.has_deprecation_figures <- function(con) {
+  SUMMARY_TABLE %in% DBI::dbListTables(con) &&
+    all(c("cold_removal_rate", "deprecation_infrastructure_maturity") %in%
+          DBI::dbListFields(con, SUMMARY_TABLE))
+}
+
 # Take back the two figures made from the names of the deprecated functions, for
 # packages still to be read again: a wrong one would look like the right ones beside it.
 .withdraw_deprecation_figures <- function(con, pkgs) {
-  if (length(pkgs) == 0L) return(0L)
+  if (length(pkgs) == 0L || !.has_deprecation_figures(con)) return(0L)
   DBI::dbWithTransaction(con, sum(DBI::dbExecute(con, sprintf(
     'UPDATE "%s" SET cold_removal_rate = NULL, deprecation_infrastructure_maturity = NULL
       WHERE package = ? AND (cold_removal_rate IS NOT NULL OR
@@ -902,7 +909,7 @@
 # Clear cold_removal_rate where only patterns ever left NAMESPACE. Rows from before
 # that rule have a 1 there; the versions need no reading for it.
 .drop_pattern_rates <- function(con) {
-  if (!SUMMARY_TABLE %in% DBI::dbListTables(con)) return(0L)
+  if (!.has_deprecation_figures(con)) return(0L)
   DBI::dbExecute(con, sprintf(
     'UPDATE "%s" SET cold_removal_rate = NULL
       WHERE cold_removal_rate IS NOT NULL AND package NOT IN (
